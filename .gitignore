@@ -15,3 +15,15 @@ desktop.ini
 .env
 .env.local
 *.log
+*.keystore
+*.jks
+*.pem
+keystore.properties
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Android Build Artifacts
+*.aab

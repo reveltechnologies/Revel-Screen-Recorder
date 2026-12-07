@@ -1,0 +1,464 @@
+package com.revel.screenrecorder
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.MediaRecorder
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.ParcelFileDescriptor
+import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
+import java.io.File
+
+class ScreenRecorderService : Service() {
+
+  companion object {
+    const val CHANNEL_ID = "revel_screen_recorder_channel"
+    const val NOTIFICATION_ID = 4102
+
+    const val ACTION_START = "com.revel.screenrecorder.ACTION_START"
+    const val ACTION_PAUSE = "com.revel.screenrecorder.ACTION_PAUSE"
+    const val ACTION_RESUME = "com.revel.screenrecorder.ACTION_RESUME"
+    const val ACTION_STOP = "com.revel.screenrecorder.ACTION_STOP"
+
+    const val EXTRA_RESULT_CODE = "resultCode"
+    const val EXTRA_RESULT_DATA = "resultData"
+    const val EXTRA_RECORD_MIC = "recordMic"
+    const val EXTRA_RESOLUTION = "resolution"
+    const val EXTRA_FPS = "fps"
+    const val EXTRA_BITRATE_MBPS = "bitrateMbps"
+    const val EXTRA_SHOW_BALL = "showBall"
+    const val EXTRA_HIDE_BALL = "hideBall"
+    const val EXTRA_BALL_OPACITY = "ballOpacity"
+    const val EXTRA_SHOW_NOTIF = "showNotif"
+    const val EXTRA_FILE_NAME = "fileName"
+    const val EXTRA_TITLE_REC = "titleRec"
+    const val EXTRA_TITLE_PAUSED = "titlePaused"
+    const val EXTRA_LABEL_PAUSE = "labelPause"
+    const val EXTRA_LABEL_RESUME = "labelResume"
+    const val EXTRA_LABEL_STOP = "labelStop"
+    const val EXTRA_LABEL_OPEN_APP = "labelOpenApp"
+    const val EXTRA_MIN_UNIT = "minUnit"
+
+    @Volatile
+    var currentState: String = "idle"
+    @Volatile
+    var currentElapsedSec: Int = 0
+  }
+
+  private val handler = Handler(Looper.getMainLooper())
+  private var mediaProjection: MediaProjection? = null
+  private var virtualDisplay: VirtualDisplay? = null
+  private var mediaRecorder: MediaRecorder? = null
+  private var outputPfd: ParcelFileDescriptor? = null
+  private var outputUri: Uri? = null
+  private var outputFilePath: String = ""
+  private var outputFileName: String = ""
+  private var floatingBall: FloatingBallOverlay? = null
+
+  private var titleRec = "Recording screen"
+  private var titlePaused = "Recording paused"
+  private var labelPause = "Pause"
+  private var labelResume = "Continue"
+  private var labelStop = "Stop"
+  private var labelOpenApp = "Open App"
+  private var minUnit = "min"
+  private var showNotif = true
+
+  private val tickRunnable = object : Runnable {
+    override fun run() {
+      if (currentState == "recording") {
+        currentElapsedSec += 1
+        updateNotificationAndOverlay()
+        RevelScreenRecorderModule.emitState(currentState, currentElapsedSec)
+      }
+      if (currentState != "idle") {
+        handler.postDelayed(this, 1000L)
+      }
+    }
+  }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onCreate() {
+    super.onCreate()
+    createNotificationChannel()
+  }
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    when (intent?.action) {
+      ACTION_START -> startCapture(intent)
+      ACTION_PAUSE -> pauseCapture()
+      ACTION_RESUME -> resumeCapture()
+      ACTION_STOP -> stopCaptureAndSelf()
+    }
+    return START_NOT_STICKY
+  }
+
+  private fun createNotificationChannel() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      val channel = NotificationChannel(
+        CHANNEL_ID,
+        "Screen Recording",
+        NotificationManager.IMPORTANCE_LOW
+      ).apply {
+        description = "Shows live screen recording duration and controls"
+      }
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      nm.createNotificationChannel(channel)
+    }
+  }
+
+  private fun startCapture(intent: Intent) {
+    titleRec = intent.getStringExtra(EXTRA_TITLE_REC) ?: titleRec
+    titlePaused = intent.getStringExtra(EXTRA_TITLE_PAUSED) ?: titlePaused
+    labelPause = intent.getStringExtra(EXTRA_LABEL_PAUSE) ?: labelPause
+    labelResume = intent.getStringExtra(EXTRA_LABEL_RESUME) ?: labelResume
+    labelStop = intent.getStringExtra(EXTRA_LABEL_STOP) ?: labelStop
+    labelOpenApp = intent.getStringExtra(EXTRA_LABEL_OPEN_APP) ?: labelOpenApp
+    minUnit = intent.getStringExtra(EXTRA_MIN_UNIT) ?: minUnit
+    showNotif = intent.getBooleanExtra(EXTRA_SHOW_NOTIF, true)
+
+    val recordMic = intent.getBooleanExtra(EXTRA_RECORD_MIC, false)
+    val resolution = intent.getStringExtra(EXTRA_RESOLUTION) ?: "1080"
+    val fps = intent.getIntExtra(EXTRA_FPS, 60)
+    val bitrateMbps = intent.getIntExtra(EXTRA_BITRATE_MBPS, 0)
+    val showBall = intent.getBooleanExtra(EXTRA_SHOW_BALL, true)
+    val hideBall = intent.getBooleanExtra(EXTRA_HIDE_BALL, true)
+    val ballOpacity = intent.getIntExtra(EXTRA_BALL_OPACITY, 55).coerceIn(25, 100) / 100f
+    outputFileName = intent.getStringExtra(EXTRA_FILE_NAME) ?: "revel_${System.currentTimeMillis()}.mp4"
+
+    currentState = "recording"
+    currentElapsedSec = 0
+
+    val notification = buildNotification()
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val fgsType = if (recordMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
+          ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+      } else {
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+      }
+      startForeground(NOTIFICATION_ID, notification, fgsType)
+    } else {
+      startForeground(NOTIFICATION_ID, notification)
+    }
+
+    val resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
+    val resultData: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+      intent.getParcelableExtra(EXTRA_RESULT_DATA, Intent::class.java)
+    } else {
+      @Suppress("DEPRECATION")
+      intent.getParcelableExtra(EXTRA_RESULT_DATA)
+    }
+
+    if (resultCode != Activity.RESULT_OK || resultData == null) {
+      stopCaptureAndSelf()
+      return
+    }
+
+    try {
+      val projectionManager =
+        getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+      val projection = projectionManager.getMediaProjection(resultCode, resultData)
+      if (projection == null) {
+        stopCaptureAndSelf()
+        return
+      }
+      mediaProjection = projection
+      projection.registerCallback(object : MediaProjection.Callback() {
+        override fun onStop() {
+          stopCaptureAndSelf()
+        }
+      }, handler)
+
+      val metrics = resources.displayMetrics
+      val (width, height) = computeDimensions(metrics.widthPixels, metrics.heightPixels, resolution)
+      val density = metrics.densityDpi
+      val bitrate = if (bitrateMbps > 0) bitrateMbps * 1_000_000 else computeAutoBitrate(width, height, fps)
+
+      val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        MediaRecorder(this)
+      } else {
+        @Suppress("DEPRECATION")
+        MediaRecorder()
+      }
+
+      if (recordMic) {
+        recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+      }
+      recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+      recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+      recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+      if (recordMic) {
+        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+        recorder.setAudioEncodingBitRate(128_000)
+        recorder.setAudioSamplingRate(44_100)
+      }
+      recorder.setVideoSize(width, height)
+      recorder.setVideoFrameRate(fps)
+      recorder.setVideoEncodingBitRate(bitrate)
+
+      prepareOutputDestination(recorder)
+      recorder.prepare()
+
+      virtualDisplay = projection.createVirtualDisplay(
+        "RevelScreenRecorder",
+        width,
+        height,
+        density,
+        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+        recorder.surface,
+        null,
+        null
+      )
+
+      recorder.start()
+      mediaRecorder = recorder
+
+      if (showBall) {
+        floatingBall = FloatingBallOverlay(
+          context = this,
+          hideInRecording = hideBall,
+          ballAlpha = ballOpacity,
+          pauseLabel = labelPause,
+          resumeLabel = labelResume,
+          stopLabel = labelStop,
+          openAppLabel = labelOpenApp,
+          onPauseOrResume = {
+            if (currentState == "paused") resumeCapture() else pauseCapture()
+          },
+          onStop = { stopCaptureAndSelf() },
+          onOpenApp = { openMainApp() }
+        ).also { it.show() }
+      }
+
+      handler.removeCallbacks(tickRunnable)
+      handler.postDelayed(tickRunnable, 1000L)
+      RevelScreenRecorderModule.emitState(currentState, currentElapsedSec)
+    } catch (_: Exception) {
+      stopCaptureAndSelf()
+    }
+  }
+
+  private fun computeDimensions(screenW: Int, screenH: Int, resolution: String): Pair<Int, Int> {
+    val targetShort = when (resolution) {
+      "1080" -> 1080
+      "720" -> 720
+      "480" -> 480
+      else -> minOf(screenW, screenH)
+    }
+    val shortSide = minOf(screenW, screenH).coerceAtLeast(1)
+    val scale = if (shortSide > targetShort) targetShort.toFloat() / shortSide else 1f
+    val w = ((screenW * scale).toInt() / 2) * 2
+    val h = ((screenH * scale).toInt() / 2) * 2
+    return Pair(w.coerceAtLeast(320), h.coerceAtLeast(480))
+  }
+
+  private fun computeAutoBitrate(width: Int, height: Int, fps: Int): Int {
+    val pixels = width * height
+    val base = when {
+      pixels >= 1080 * 1920 -> 12_000_000
+      pixels >= 720 * 1280 -> 8_000_000
+      else -> 4_000_000
+    }
+    return if (fps >= 60) (base * 1.35).toInt() else base
+  }
+
+  private fun prepareOutputDestination(recorder: MediaRecorder) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val values = ContentValues().apply {
+        put(MediaStore.Video.Media.DISPLAY_NAME, outputFileName)
+        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+        put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/RevelScreenRecorder")
+      }
+      val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+      if (uri != null) {
+        outputUri = uri
+        outputFilePath = uri.toString()
+        outputPfd = contentResolver.openFileDescriptor(uri, "w")
+        outputPfd?.fileDescriptor?.let { recorder.setOutputFile(it) }
+        return
+      }
+    }
+    val dir = File(
+      getExternalFilesDir(Environment.DIRECTORY_MOVIES),
+      "RevelScreenRecorder"
+    ).apply { mkdirs() }
+    val outFile = File(dir, outputFileName)
+    outputFilePath = outFile.absolutePath
+    recorder.setOutputFile(outFile.absolutePath)
+  }
+
+  private fun pauseCapture() {
+    if (currentState != "recording") return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        mediaRecorder?.pause()
+      }
+      currentState = "paused"
+      updateNotificationAndOverlay()
+      RevelScreenRecorderModule.emitState(currentState, currentElapsedSec)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun resumeCapture() {
+    if (currentState != "paused") return
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+        mediaRecorder?.resume()
+      }
+      currentState = "recording"
+      updateNotificationAndOverlay()
+      RevelScreenRecorderModule.emitState(currentState, currentElapsedSec)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun stopCaptureAndSelf() {
+    handler.removeCallbacks(tickRunnable)
+    val duration = currentElapsedSec
+
+    try {
+      mediaRecorder?.stop()
+    } catch (_: Exception) {
+    }
+    try {
+      mediaRecorder?.reset()
+      mediaRecorder?.release()
+    } catch (_: Exception) {
+    }
+    mediaRecorder = null
+
+    try {
+      virtualDisplay?.release()
+    } catch (_: Exception) {
+    }
+    virtualDisplay = null
+
+    try {
+      mediaProjection?.stop()
+    } catch (_: Exception) {
+    }
+    mediaProjection = null
+
+    try {
+      outputPfd?.close()
+    } catch (_: Exception) {
+    }
+    outputPfd = null
+
+    floatingBall?.hide()
+    floatingBall = null
+
+    val sizeBytes = resolveOutputSize()
+    currentState = "idle"
+    currentElapsedSec = 0
+
+    RevelScreenRecorderModule.emitState(
+      state = "idle",
+      elapsedSec = duration,
+      fileName = outputFileName,
+      filePath = outputFilePath,
+      sizeBytes = sizeBytes
+    )
+
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
+
+  private fun resolveOutputSize(): Long {
+    outputUri?.let { uri ->
+      try {
+        contentResolver.openAssetFileDescriptor(uri, "r")?.use { afd ->
+          return afd.length.coerceAtLeast(0L)
+        }
+      } catch (_: Exception) {
+      }
+    }
+    if (outputFilePath.isNotEmpty()) {
+      val f = File(outputFilePath)
+      if (f.exists()) return f.length()
+    }
+    return 0L
+  }
+
+  private fun formatTime(sec: Int): String {
+    val h = sec / 3600
+    val m = (sec % 3600) / 60
+    val s = sec % 60
+    return if (h > 0) String.format("%02d:%02d:%02d", h, m, s)
+    else String.format("%02d:%02d", m, s)
+  }
+
+  private fun updateNotificationAndOverlay() {
+    val formatted = formatTime(currentElapsedSec)
+    floatingBall?.updateState(formatted, currentState == "paused")
+    if (showNotif) {
+      val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      nm.notify(NOTIFICATION_ID, buildNotification())
+    }
+  }
+
+  private fun buildNotification(): Notification {
+    val isPaused = currentState == "paused"
+    val formatted = formatTime(currentElapsedSec)
+    val mins = currentElapsedSec / 60
+
+    val openIntent = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    val openPending = PendingIntent.getActivity(
+      this, 0, openIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val toggleAction = if (isPaused) ACTION_RESUME else ACTION_PAUSE
+    val toggleIntent = Intent(this, ScreenRecorderService::class.java).apply { action = toggleAction }
+    val togglePending = PendingIntent.getService(
+      this, 1, toggleIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    val stopIntent = Intent(this, ScreenRecorderService::class.java).apply { action = ACTION_STOP }
+    val stopPending = PendingIntent.getService(
+      this, 2, stopIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    return NotificationCompat.Builder(this, CHANNEL_ID)
+      .setSmallIcon(R.mipmap.ic_launcher)
+      .setContentTitle(if (isPaused) titlePaused else titleRec)
+      .setContentText("$formatted ($mins $minUnit)")
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setContentIntent(openPending)
+      .addAction(0, if (isPaused) labelResume else labelPause, togglePending)
+      .addAction(0, labelStop, stopPending)
+      .build()
+  }
+
+  private fun openMainApp() {
+    val intent = Intent(this, MainActivity::class.java).apply {
+      flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+    }
+    startActivity(intent)
+  }
+}
