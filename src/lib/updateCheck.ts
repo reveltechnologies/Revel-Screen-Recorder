@@ -1,6 +1,6 @@
 import { Linking, NativeModules, Platform } from 'react-native';
 
-export const APP_VERSION = '0.1.0-alpha.1';
+export const APP_VERSION = '0.1.0-alpha.3';
 export const PLAY_STORE_URL =
   'https://play.google.com/store/apps/details?id=net.reveltechnologies.revelscreenrecorder';
 

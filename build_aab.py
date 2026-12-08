@@ -8,6 +8,10 @@ high-security 4096-bit RSA PKCS12 keystore with cryptographically random values.
 from __future__ import annotations
 
 import argparse
+import base64
+import ctypes
+import ctypes.wintypes
+import json
 import os
 import re
 import secrets
@@ -22,6 +26,7 @@ SRC_DIR = ROOT_DIR / "src"
 ANDROID_DIR = SRC_DIR / "android"
 BUILD_GRADLE_PATH = ANDROID_DIR / "app" / "build.gradle"
 KEYSTORE_PROPS_PATH = ROOT_DIR / "keystore.properties"
+KEYSTORE_ENC_PATH = ROOT_DIR / "keystore.dpapi"
 DEFAULT_KEYSTORE_NAME = "revel-upload.keystore"
 OUTPUT_AAB_PATH = ROOT_DIR / "revel-screen-recorder.aab"
 BUILT_AAB_PATH = ANDROID_DIR / "app" / "build" / "outputs" / "bundle" / "release" / "app-release.aab"
@@ -58,18 +63,64 @@ def _find_tool(name: str) -> str:
     raise RuntimeError(f"Required tool '{name}' not found on PATH or in JAVA_HOME.")
 
 
+class _DataBlob(ctypes.Structure):
+    _fields_ = [
+        ("cbData", ctypes.wintypes.DWORD),
+        ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+    ]
+
+
+def _dpapi_protect(raw: bytes) -> bytes:
+    """Encrypt bytes using Windows DPAPI (bound to current user)."""
+    if os.name != "nt":
+        return base64.b64encode(raw)
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    in_buf = (ctypes.c_ubyte * len(raw)).from_buffer_copy(raw)
+    blob_in = _DataBlob(len(raw), in_buf)
+    blob_out = _DataBlob()
+    if not crypt32.CryptProtectData(
+        ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
+    ):
+        raise RuntimeError("DPAPI CryptProtectData failed.")
+    try:
+        return bytes(ctypes.string_at(blob_out.pbData, blob_out.cbData))
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def _dpapi_unprotect(enc: bytes) -> bytes:
+    """Decrypt bytes encrypted with Windows DPAPI."""
+    if os.name != "nt":
+        return base64.b64decode(enc)
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    in_buf = (ctypes.c_ubyte * len(enc)).from_buffer_copy(enc)
+    blob_in = _DataBlob(len(enc), in_buf)
+    blob_out = _DataBlob()
+    if not crypt32.CryptUnprotectData(
+        ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)
+    ):
+        raise RuntimeError("DPAPI CryptUnprotectData failed.")
+    try:
+        return bytes(ctypes.string_at(blob_out.pbData, blob_out.cbData))
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
 def generate_keystore(force: bool = False) -> dict[str, str]:
-    """Generate a 4096-bit RSA keystore and `keystore.properties` in root."""
+    """Generate a 4096-bit RSA keystore and encrypted credentials in root."""
     keystore_path = ROOT_DIR / DEFAULT_KEYSTORE_NAME
-    if (keystore_path.exists() or KEYSTORE_PROPS_PATH.exists()) and not force:
+    if (keystore_path.exists() or KEYSTORE_PROPS_PATH.exists() or KEYSTORE_ENC_PATH.exists()) and not force:
         raise FileExistsError(
-            "Keystore or keystore.properties already exists in root. "
+            "Keystore or credentials already exist in root. "
             "Pass --regenerate-keystore to overwrite."
         )
 
     if force:
         keystore_path.unlink(missing_ok=True)
         KEYSTORE_PROPS_PATH.unlink(missing_ok=True)
+        KEYSTORE_ENC_PATH.unlink(missing_ok=True)
 
     store_password = _random_password(32)
     key_password = store_password  # PKCS12 requires identical store and key passwords
@@ -106,14 +157,16 @@ def generate_keystore(force: bool = False) -> dict[str, str]:
     print(f"Generating 4096-bit RSA keystore: {keystore_path.name}")
     subprocess.run(cmd, check=True)
 
-    props_content = (
-        f"storeFile={keystore_path.name}\n"
-        f"storePassword={store_password}\n"
-        f"keyAlias={key_alias}\n"
-        f"keyPassword={key_password}\n"
-    )
-    KEYSTORE_PROPS_PATH.write_text(props_content, encoding="utf-8")
-    print(f"Saved keystore credentials to: {KEYSTORE_PROPS_PATH.name}")
+    payload = json.dumps(
+        {
+            "storeFile": keystore_path.name,
+            "storePassword": store_password,
+            "keyAlias": key_alias,
+            "keyPassword": key_password,
+        }
+    ).encode("utf-8")
+    KEYSTORE_ENC_PATH.write_bytes(_dpapi_protect(payload))
+    print(f"Saved DPAPI-encrypted keystore credentials to: {KEYSTORE_ENC_PATH.name}")
 
     return {
         "storeFile": str(keystore_path),
@@ -124,25 +177,24 @@ def generate_keystore(force: bool = False) -> dict[str, str]:
 
 
 def load_or_create_keystore() -> dict[str, str]:
-    """Load root `keystore.properties` (and `.keystore`), or create them if missing."""
-    if not KEYSTORE_PROPS_PATH.exists():
+    """Load root `keystore.dpapi` / `keystore.properties`, or create them if missing."""
+    if KEYSTORE_ENC_PATH.exists():
+        props = json.loads(_dpapi_unprotect(KEYSTORE_ENC_PATH.read_bytes()).decode("utf-8"))
+    elif KEYSTORE_PROPS_PATH.exists():
+        props = {}
+        for raw_line in KEYSTORE_PROPS_PATH.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            props[k.strip()] = v.strip()
+    else:
         existing_keystores = list(ROOT_DIR.glob("*.keystore")) + list(ROOT_DIR.glob("*.jks"))
         if existing_keystores:
             raise FileNotFoundError(
-                f"Found keystore ({existing_keystores[0].name}) in root without keystore.properties. "
-                "Create keystore.properties with storeFile, storePassword, keyAlias, keyPassword."
+                f"Found keystore ({existing_keystores[0].name}) in root without keystore.dpapi or keystore.properties."
             )
         return generate_keystore()
-
-    props: dict[str, str] = {}
-    for raw_line in KEYSTORE_PROPS_PATH.read_text(encoding="utf-8").splitlines():
-        line = raw_line.strip()
-        if not line or line.startswith("#"):
-            continue
-        if "=" not in line:
-            continue
-        k, v = line.split("=", 1)
-        props[k.strip()] = v.strip()
 
     required = ("storeFile", "storePassword", "keyAlias", "keyPassword")
     missing = [k for k in required if not props.get(k)]

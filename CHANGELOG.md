@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-alpha.3] - 2026-12-08
+
+### Changed
+- Updated app launcher icons, Expo assets, and favicon to use the new Revel Screen Recorder logo.
+
+## [0.1.0-alpha.2] - 2026-12-08
+
+### Added
+- `PRIVACY_POLICY.md` for Google Play store listing and in-app disclosure.
+
+### Changed
+- Updated Android package name to `net.reveltechnologies.revelscreenrecorder`.
+- Anchored the floating side ball so expanding `Pause` / `Resume` / `Stop` / `App` bubbles appear above it without shifting the ball's position.
+
 ## [0.1.0-alpha.1] - 2026-12-07
 
 ### Added

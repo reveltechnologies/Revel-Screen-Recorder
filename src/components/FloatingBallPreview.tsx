@@ -230,6 +230,7 @@ export function FloatingBallPreview({
             <Animated.View
               style={[
                 styles.bubbleColumn,
+                dockedLeft ? styles.bubbleLeft : styles.bubbleRight,
                 {
                   alignItems: dockedLeft ? 'flex-start' : 'flex-end',
                   opacity: expandAnim,
@@ -375,11 +376,20 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     top: 0,
+    width: BALL_SIZE,
+    height: BALL_SIZE,
     zIndex: 50,
-    gap: 8,
   },
   bubbleColumn: {
+    position: 'absolute',
+    bottom: BALL_SIZE + 8,
     gap: 6,
+  },
+  bubbleLeft: {
+    left: 0,
+  },
+  bubbleRight: {
+    right: 0,
   },
   bubble: {
     flexDirection: 'row',

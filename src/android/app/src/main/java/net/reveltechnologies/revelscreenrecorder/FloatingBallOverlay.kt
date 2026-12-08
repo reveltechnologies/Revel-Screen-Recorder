@@ -1,4 +1,4 @@
-﻿package net.reveltechnologies.revelscreenrecorder
+package net.reveltechnologies.revelscreenrecorder
 
 import android.animation.ValueAnimator
 import android.content.Context
@@ -39,6 +39,7 @@ class FloatingBallOverlay(
   private var snapAnimator: ValueAnimator? = null
   private var expanded = false
   private var isPaused = false
+  private var lastMenuOffsetY = 0
 
   private fun dp(value: Int): Int =
     TypedValue.applyDimension(
@@ -258,8 +259,20 @@ class FloatingBallOverlay(
   private fun expand() {
     expanded = true
     val menu = menuLayout ?: return
+    val root = container ?: return
+    val params = layoutParams ?: return
     menu.animate().cancel()
+    menu.measure(
+      View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+      View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+    )
+    lastMenuOffsetY = menu.measuredHeight
+    params.y = (params.y - lastMenuOffsetY).coerceAtLeast(0)
     menu.visibility = View.VISIBLE
+    try {
+      windowManager.updateViewLayout(root, params)
+    } catch (_: Exception) {
+    }
     menu.alpha = 0f
     menu.translationY = dp(10).toFloat()
     menu.scaleX = 0.9f
@@ -278,6 +291,8 @@ class FloatingBallOverlay(
   private fun collapse() {
     expanded = false
     val menu = menuLayout ?: return
+    val root = container ?: return
+    val params = layoutParams ?: return
     menu.animate().cancel()
     menu.animate()
       .alpha(0f)
@@ -289,6 +304,12 @@ class FloatingBallOverlay(
       .withEndAction {
         if (!expanded) {
           menu.visibility = View.GONE
+          params.y = params.y + lastMenuOffsetY
+          lastMenuOffsetY = 0
+          try {
+            windowManager.updateViewLayout(root, params)
+          } catch (_: Exception) {
+          }
         }
       }
       .start()

@@ -19,6 +19,7 @@ desktop.ini
 *.jks
 *.pem
 keystore.properties
+keystore.dpapi
 
 # Python
 __pycache__/
@@ -27,3 +28,4 @@ __pycache__/
 
 # Android Build Artifacts
 *.aab
+/google-play-assets
