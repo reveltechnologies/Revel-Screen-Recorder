@@ -21,6 +21,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cryptography.fernet import Fernet
+
 ROOT_DIR = Path(__file__).resolve().parent
 SRC_DIR = ROOT_DIR / "src"
 ANDROID_DIR = SRC_DIR / "android"
@@ -165,8 +167,16 @@ def generate_keystore(force: bool = False) -> dict[str, str]:
             "keyPassword": key_password,
         }
     ).encode("utf-8")
-    KEYSTORE_ENC_PATH.write_bytes(_dpapi_protect(payload))
-    print(f"Saved DPAPI-encrypted keystore credentials to: {KEYSTORE_ENC_PATH.name}")
+    enc_key = Fernet.generate_key()
+    token = Fernet(enc_key).encrypt(payload)
+    wrapped = json.dumps(
+        {
+            "k": base64.b64encode(_dpapi_protect(enc_key)).decode("ascii"),
+            "d": token.decode("ascii"),
+        }
+    ).encode("utf-8")
+    KEYSTORE_ENC_PATH.write_bytes(wrapped)
+    print(f"Saved encrypted keystore credentials to: {KEYSTORE_ENC_PATH.name}")
 
     return {
         "storeFile": str(keystore_path),
@@ -179,7 +189,13 @@ def generate_keystore(force: bool = False) -> dict[str, str]:
 def load_or_create_keystore() -> dict[str, str]:
     """Load root `keystore.dpapi` / `keystore.properties`, or create them if missing."""
     if KEYSTORE_ENC_PATH.exists():
-        props = json.loads(_dpapi_unprotect(KEYSTORE_ENC_PATH.read_bytes()).decode("utf-8"))
+        raw_bytes = KEYSTORE_ENC_PATH.read_bytes()
+        try:
+            wrapped = json.loads(raw_bytes.decode("utf-8"))
+            enc_key = _dpapi_unprotect(base64.b64decode(wrapped["k"]))
+            props = json.loads(Fernet(enc_key).decrypt(wrapped["d"].encode("ascii")).decode("utf-8"))
+        except Exception:
+            props = json.loads(_dpapi_unprotect(raw_bytes).decode("utf-8"))
     elif KEYSTORE_PROPS_PATH.exists():
         props = {}
         for raw_line in KEYSTORE_PROPS_PATH.read_text(encoding="utf-8").splitlines():
