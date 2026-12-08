@@ -82,7 +82,7 @@ jobs:
           fi
 
           if git ls-files | grep -Eq '\.(java|kt|kts)$'; then
-            langs+=('{"language": "java-kotlin", "build-mode": "none"}')
+            langs+=('{"language": "java-kotlin", "build-mode": "manual"}')
           fi
 
           if git ls-files | grep -Eq '\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|html|htm|vue|svelte)$' || [ -f "package.json" ]; then
@@ -135,6 +135,26 @@ jobs:
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
+
+      - name: Setup Node.js for Android build
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java for Android build
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Build Android Kotlin sources
+        if: matrix.language == 'java-kotlin'
+        run: |
+          npm --prefix src ci
+          chmod +x src/android/gradlew
+          cd src/android && ./gradlew compileDebugKotlin --no-daemon
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
