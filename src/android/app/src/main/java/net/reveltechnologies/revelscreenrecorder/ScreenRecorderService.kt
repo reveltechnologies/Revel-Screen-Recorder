@@ -1,4 +1,4 @@
-package com.revel.screenrecorder
+﻿package net.reveltechnologies.revelscreenrecorder
 
 import android.app.Activity
 import android.app.Notification
@@ -32,10 +32,10 @@ class ScreenRecorderService : Service() {
     const val CHANNEL_ID = "revel_screen_recorder_channel"
     const val NOTIFICATION_ID = 4102
 
-    const val ACTION_START = "com.revel.screenrecorder.ACTION_START"
-    const val ACTION_PAUSE = "com.revel.screenrecorder.ACTION_PAUSE"
-    const val ACTION_RESUME = "com.revel.screenrecorder.ACTION_RESUME"
-    const val ACTION_STOP = "com.revel.screenrecorder.ACTION_STOP"
+    const val ACTION_START = "net.reveltechnologies.revelscreenrecorder.ACTION_START"
+    const val ACTION_PAUSE = "net.reveltechnologies.revelscreenrecorder.ACTION_PAUSE"
+    const val ACTION_RESUME = "net.reveltechnologies.revelscreenrecorder.ACTION_RESUME"
+    const val ACTION_STOP = "net.reveltechnologies.revelscreenrecorder.ACTION_STOP"
 
     const val EXTRA_RESULT_CODE = "resultCode"
     const val EXTRA_RESULT_DATA = "resultData"

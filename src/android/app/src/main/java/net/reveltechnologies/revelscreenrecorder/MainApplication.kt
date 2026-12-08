@@ -1,4 +1,4 @@
-package com.revel.screenrecorder
+﻿package net.reveltechnologies.revelscreenrecorder
 
 import android.app.Application
 import android.content.res.Configuration

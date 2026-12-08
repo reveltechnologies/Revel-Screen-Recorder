@@ -1,4 +1,4 @@
-package com.revel.screenrecorder
+﻿package net.reveltechnologies.revelscreenrecorder
 
 import com.facebook.react.ReactPackage
 import com.facebook.react.bridge.NativeModule

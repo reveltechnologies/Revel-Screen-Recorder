@@ -11,7 +11,7 @@
       "supportsTablet": false
     },
     "android": {
-      "package": "com.revel.screenrecorder",
+      "package": "net.reveltechnologies.revelscreenrecorder",
       "versionCode": 1,
       "adaptiveIcon": {
         "backgroundColor": "#1E1E1E",

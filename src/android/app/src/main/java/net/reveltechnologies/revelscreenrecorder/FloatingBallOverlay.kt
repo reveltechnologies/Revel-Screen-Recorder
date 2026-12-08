@@ -1,4 +1,4 @@
-package com.revel.screenrecorder
+﻿package net.reveltechnologies.revelscreenrecorder
 
 import android.animation.ValueAnimator
 import android.content.Context

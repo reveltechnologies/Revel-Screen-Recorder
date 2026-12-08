@@ -87,9 +87,9 @@ android {
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
-    namespace 'com.revel.screenrecorder'
+    namespace 'net.reveltechnologies.revelscreenrecorder'
     defaultConfig {
-        applicationId 'com.revel.screenrecorder'
+        applicationId 'net.reveltechnologies.revelscreenrecorder'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
