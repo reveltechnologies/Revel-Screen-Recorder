@@ -1,4 +1,4 @@
-﻿package net.reveltechnologies.revelscreenrecorder
+package net.reveltechnologies.revelscreenrecorder
 
 import android.app.Activity
 import android.app.Notification
@@ -39,12 +39,13 @@ class ScreenRecorderService : Service() {
 
     const val EXTRA_RESULT_CODE = "resultCode"
     const val EXTRA_RESULT_DATA = "resultData"
-    const val EXTRA_RECORD_MIC = "recordMic"
+    const val EXTRA_AUDIO_SOURCE = "audioSource"
     const val EXTRA_RESOLUTION = "resolution"
     const val EXTRA_FPS = "fps"
     const val EXTRA_BITRATE_MBPS = "bitrateMbps"
     const val EXTRA_SHOW_BALL = "showBall"
     const val EXTRA_HIDE_BALL = "hideBall"
+    const val EXTRA_SCOPE = "scope"
     const val EXTRA_BALL_OPACITY = "ballOpacity"
     const val EXTRA_SHOW_NOTIF = "showNotif"
     const val EXTRA_FILE_NAME = "fileName"
@@ -66,11 +67,13 @@ class ScreenRecorderService : Service() {
   private var mediaProjection: MediaProjection? = null
   private var virtualDisplay: VirtualDisplay? = null
   private var mediaRecorder: MediaRecorder? = null
+  private var internalRecorder: InternalAudioMuxerRecorder? = null
   private var outputPfd: ParcelFileDescriptor? = null
   private var outputUri: Uri? = null
   private var outputFilePath: String = ""
   private var outputFileName: String = ""
   private var floatingBall: FloatingBallOverlay? = null
+  private var isStopping: Boolean = false
 
   private var titleRec = "Recording screen"
   private var titlePaused = "Recording paused"
@@ -135,21 +138,26 @@ class ScreenRecorderService : Service() {
     minUnit = intent.getStringExtra(EXTRA_MIN_UNIT) ?: minUnit
     showNotif = intent.getBooleanExtra(EXTRA_SHOW_NOTIF, true)
 
-    val recordMic = intent.getBooleanExtra(EXTRA_RECORD_MIC, false)
+    val audioSource = intent.getStringExtra(EXTRA_AUDIO_SOURCE) ?: "none"
+    val usesMic = audioSource == "mic" || audioSource == "both"
+    val usesInternalAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+      (audioSource == "app" || audioSource == "both")
     val resolution = intent.getStringExtra(EXTRA_RESOLUTION) ?: "1080"
     val fps = intent.getIntExtra(EXTRA_FPS, 60)
     val bitrateMbps = intent.getIntExtra(EXTRA_BITRATE_MBPS, 0)
     val showBall = intent.getBooleanExtra(EXTRA_SHOW_BALL, true)
     val hideBall = intent.getBooleanExtra(EXTRA_HIDE_BALL, true)
+    val scope = intent.getStringExtra(EXTRA_SCOPE) ?: "whole"
     val ballOpacity = intent.getIntExtra(EXTRA_BALL_OPACITY, 55).coerceIn(25, 100) / 100f
     outputFileName = intent.getStringExtra(EXTRA_FILE_NAME) ?: "revel_${System.currentTimeMillis()}.mp4"
 
     currentState = "recording"
     currentElapsedSec = 0
+    isStopping = false
 
     val notification = buildNotification()
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val fgsType = if (recordMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+      val fgsType = if (usesMic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION or
           ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
       } else {
@@ -193,49 +201,72 @@ class ScreenRecorderService : Service() {
       val density = metrics.densityDpi
       val bitrate = if (bitrateMbps > 0) bitrateMbps * 1_000_000 else computeAutoBitrate(width, height, fps)
 
-      val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        MediaRecorder(this)
+      if (usesInternalAudio && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val fd = prepareOutputFileDescriptor()
+        if (fd == null) {
+          stopCaptureAndSelf()
+          return
+        }
+        internalRecorder = InternalAudioMuxerRecorder(
+          projection = projection,
+          width = width,
+          height = height,
+          densityDpi = density,
+          fps = fps,
+          videoBitrate = bitrate,
+          includeMic = usesMic,
+          outputFd = fd
+        ).also { it.start() }
       } else {
-        @Suppress("DEPRECATION")
-        MediaRecorder()
+        val recorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+          MediaRecorder(this)
+        } else {
+          @Suppress("DEPRECATION")
+          MediaRecorder()
+        }
+
+        if (usesMic) {
+          recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+        }
+        recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
+        recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+        recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
+        if (usesMic) {
+          recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+          recorder.setAudioEncodingBitRate(128_000)
+          recorder.setAudioSamplingRate(44_100)
+        }
+        recorder.setVideoSize(width, height)
+        recorder.setVideoFrameRate(fps)
+        recorder.setVideoEncodingBitRate(bitrate)
+
+        prepareOutputDestination(recorder)
+        recorder.prepare()
+
+        virtualDisplay = projection.createVirtualDisplay(
+          "RevelScreenRecorder",
+          width,
+          height,
+          density,
+          DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+          recorder.surface,
+          null,
+          null
+        )
+
+        recorder.start()
+        mediaRecorder = recorder
       }
 
-      if (recordMic) {
-        recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-      }
-      recorder.setVideoSource(MediaRecorder.VideoSource.SURFACE)
-      recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-      recorder.setVideoEncoder(MediaRecorder.VideoEncoder.H264)
-      if (recordMic) {
-        recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-        recorder.setAudioEncodingBitRate(128_000)
-        recorder.setAudioSamplingRate(44_100)
-      }
-      recorder.setVideoSize(width, height)
-      recorder.setVideoFrameRate(fps)
-      recorder.setVideoEncodingBitRate(bitrate)
-
-      prepareOutputDestination(recorder)
-      recorder.prepare()
-
-      virtualDisplay = projection.createVirtualDisplay(
-        "RevelScreenRecorder",
-        width,
-        height,
-        density,
-        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-        recorder.surface,
-        null,
-        null
-      )
-
-      recorder.start()
-      mediaRecorder = recorder
-
-      if (showBall) {
+      // Android MediaProjection renders FLAG_SECURE overlays as black squares on full-screen capture.
+      // When hideBall is enabled for whole-screen capture, omit the overlay so nothing appears in the video
+      // (recording remains controllable from the ongoing notification). For single-app capture (Android 14+),
+      // system overlays are excluded automatically by Android without FLAG_SECURE.
+      val shouldShowOverlay = showBall && !hideBall
+      if (shouldShowOverlay) {
         floatingBall = FloatingBallOverlay(
           context = this,
-          hideInRecording = hideBall,
+          hideInRecording = false,
           ballAlpha = ballOpacity,
           pauseLabel = labelPause,
           resumeLabel = labelResume,
@@ -281,6 +312,24 @@ class ScreenRecorderService : Service() {
     return if (fps >= 60) (base * 1.35).toInt() else base
   }
 
+  private fun prepareOutputFileDescriptor(): java.io.FileDescriptor? {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+      val values = ContentValues().apply {
+        put(MediaStore.Video.Media.DISPLAY_NAME, outputFileName)
+        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+        put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/RevelScreenRecorder")
+      }
+      val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+      if (uri != null) {
+        outputUri = uri
+        outputFilePath = uri.toString()
+        outputPfd = contentResolver.openFileDescriptor(uri, "w")
+        return outputPfd?.fileDescriptor
+      }
+    }
+    return null
+  }
+
   private fun prepareOutputDestination(recorder: MediaRecorder) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
       val values = ContentValues().apply {
@@ -309,7 +358,9 @@ class ScreenRecorderService : Service() {
   private fun pauseCapture() {
     if (currentState != "recording") return
     try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      if (internalRecorder != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        internalRecorder?.pause()
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         mediaRecorder?.pause()
       }
       currentState = "paused"
@@ -322,7 +373,9 @@ class ScreenRecorderService : Service() {
   private fun resumeCapture() {
     if (currentState != "paused") return
     try {
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+      if (internalRecorder != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        internalRecorder?.resume()
+      } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
         mediaRecorder?.resume()
       }
       currentState = "recording"
@@ -333,8 +386,20 @@ class ScreenRecorderService : Service() {
   }
 
   private fun stopCaptureAndSelf() {
+    if (isStopping) return
+    isStopping = true
     handler.removeCallbacks(tickRunnable)
     val duration = currentElapsedSec
+    val finalFileName = outputFileName
+    val finalFilePath = outputFilePath
+
+    try {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        internalRecorder?.stop()
+      }
+    } catch (_: Exception) {
+    }
+    internalRecorder = null
 
     try {
       mediaRecorder?.stop()
@@ -369,16 +434,23 @@ class ScreenRecorderService : Service() {
     floatingBall = null
 
     val sizeBytes = resolveOutputSize()
+    outputFileName = ""
+    outputFilePath = ""
+    outputUri = null
     currentState = "idle"
     currentElapsedSec = 0
 
-    RevelScreenRecorderModule.emitState(
-      state = "idle",
-      elapsedSec = duration,
-      fileName = outputFileName,
-      filePath = outputFilePath,
-      sizeBytes = sizeBytes
-    )
+    if (finalFileName.isNotEmpty() && finalFilePath.isNotEmpty()) {
+      RevelScreenRecorderModule.emitState(
+        state = "idle",
+        elapsedSec = duration,
+        fileName = finalFileName,
+        filePath = finalFilePath,
+        sizeBytes = sizeBytes
+      )
+    } else {
+      RevelScreenRecorderModule.emitState(state = "idle", elapsedSec = 0)
+    }
 
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()

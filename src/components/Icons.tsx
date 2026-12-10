@@ -179,8 +179,74 @@ export function StopIcon({ size = 16, color = '#f87171' }: IconProps) {
 }
 
 export function ShareIcon({ size = 16, color = '#969ba5' }: IconProps) {
+  const dot = size * 0.28;
+  const r = dot / 2;
+  const lineLen = size * 0.63;
+  const lineH = Math.max(1.6, size * 0.11);
+
   return (
-    <Text style={{ fontSize: size * 0.95, color, fontWeight: '600', lineHeight: size + 2 }}>↗</Text>
+    <View style={{ width: size, height: size, position: 'relative' }}>
+      {/* Top connecting bar */}
+      <View
+        style={{
+          position: 'absolute',
+          width: lineLen,
+          height: lineH,
+          backgroundColor: color,
+          left: size * 0.5 - lineLen / 2,
+          top: size * 0.35 - lineH / 2,
+          transform: [{ rotate: '-28deg' }],
+        }}
+      />
+      {/* Bottom connecting bar */}
+      <View
+        style={{
+          position: 'absolute',
+          width: lineLen,
+          height: lineH,
+          backgroundColor: color,
+          left: size * 0.5 - lineLen / 2,
+          top: size * 0.65 - lineH / 2,
+          transform: [{ rotate: '28deg' }],
+        }}
+      />
+      {/* Left node */}
+      <View
+        style={{
+          position: 'absolute',
+          width: dot,
+          height: dot,
+          borderRadius: r,
+          backgroundColor: color,
+          left: size * 0.22 - r,
+          top: size * 0.5 - r,
+        }}
+      />
+      {/* Top-right node */}
+      <View
+        style={{
+          position: 'absolute',
+          width: dot,
+          height: dot,
+          borderRadius: r,
+          backgroundColor: color,
+          left: size * 0.78 - r,
+          top: size * 0.2 - r,
+        }}
+      />
+      {/* Bottom-right node */}
+      <View
+        style={{
+          position: 'absolute',
+          width: dot,
+          height: dot,
+          borderRadius: r,
+          backgroundColor: color,
+          left: size * 0.78 - r,
+          top: size * 0.8 - r,
+        }}
+      />
+    </View>
   );
 }
 

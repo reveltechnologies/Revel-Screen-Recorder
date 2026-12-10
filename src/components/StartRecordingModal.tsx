@@ -2,33 +2,29 @@ import { useEffect, useRef, useState } from 'react';
 import { Animated, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SPRING_SNAPPY, USE_NATIVE_DRIVER } from '../lib/anim';
 import { useI18n } from '../lib/i18n';
-import type { CaptureScope } from '../lib/settingsStore';
+import type { AudioSourceOption } from '../lib/settingsStore';
 import type { ThemePalette } from '../lib/themes';
 import { AnimatedButton } from './AnimatedButton';
 import { SegmentedControl } from './SegmentedControl';
-import { Switch } from './Switch';
 
 interface StartRecordingModalProps {
   visible: boolean;
-  defaultMic: boolean;
-  defaultScope: CaptureScope;
+  defaultAudioSource: AudioSourceOption;
   theme: ThemePalette;
   onCancel: () => void;
-  onConfirm: (choices: { recordMic: boolean; scope: CaptureScope }) => void;
+  onConfirm: (choices: { audioSource: AudioSourceOption }) => void;
 }
 
 export function StartRecordingModal({
   visible,
-  defaultMic,
-  defaultScope,
+  defaultAudioSource,
   theme,
   onCancel,
   onConfirm,
 }: StartRecordingModalProps) {
   const { t } = useI18n();
   const [rendered, setRendered] = useState(visible);
-  const [recordMic, setRecordMic] = useState(defaultMic);
-  const [scope, setScope] = useState<CaptureScope>(defaultScope);
+  const [audioSource, setAudioSource] = useState<AudioSourceOption>(defaultAudioSource);
 
   const backdropOpacity = useRef(new Animated.Value(0)).current;
   const cardScale = useRef(new Animated.Value(0.94)).current;
@@ -36,8 +32,7 @@ export function StartRecordingModal({
 
   useEffect(() => {
     if (visible) {
-      setRecordMic(defaultMic);
-      setScope(defaultScope);
+      setAudioSource(defaultAudioSource);
       setRendered(true);
       backdropOpacity.setValue(0);
       cardScale.setValue(0.94);
@@ -79,9 +74,16 @@ export function StartRecordingModal({
         if (finished) setRendered(false);
       });
     }
-  }, [visible, defaultMic, defaultScope, rendered, backdropOpacity, cardScale, cardTranslateY]);
+  }, [visible, defaultAudioSource, rendered, backdropOpacity, cardScale, cardTranslateY]);
 
   if (!rendered) return null;
+
+  const audioOptions: { id: AudioSourceOption; label: string }[] = [
+    { id: 'none', label: t('audio.none') },
+    { id: 'mic', label: t('audio.mic') },
+    { id: 'app', label: t('audio.app') },
+    { id: 'both', label: t('audio.both') },
+  ];
 
   return (
     <Modal visible={rendered} transparent animationType="none" onRequestClose={onCancel}>
@@ -105,31 +107,19 @@ export function StartRecordingModal({
               ]}
               onPress={(e) => e.stopPropagation()}
             >
-              <SegmentedControl
-                options={[
-                  { id: 'whole' as const, label: t('record.wholeScreen') },
-                  { id: 'single' as const, label: t('record.singleApp') },
-                ]}
-                value={scope}
-                onChange={setScope}
-                theme={theme}
-                size="md"
-                surfaceBg={theme.surface2}
-                activeBg={theme.bg}
-              />
-
-              <Pressable
-                onPress={() => setRecordMic((prev) => !prev)}
-                style={[styles.row, { borderBottomColor: theme.border }]}
-              >
-                <Text style={[styles.rowLabel, { color: theme.text }]}>{t('modal.mic')}</Text>
-                <Switch
-                  checked={recordMic}
-                  onChange={setRecordMic}
+              <View style={styles.block}>
+                <Text style={[styles.sectionHead, { color: theme.textMuted }]}>
+                  {t('audio.label')}
+                </Text>
+                <SegmentedControl
+                  options={audioOptions}
+                  value={audioSource}
+                  onChange={setAudioSource}
                   theme={theme}
-                  accessibilityLabel={t('modal.mic')}
+                  surfaceBg={theme.surface2}
+                  activeBg={theme.bg}
                 />
-              </Pressable>
+              </View>
 
               <View style={styles.actions}>
                 <AnimatedButton
@@ -148,7 +138,7 @@ export function StartRecordingModal({
                   </Text>
                 </AnimatedButton>
                 <AnimatedButton
-                  onPress={() => onConfirm({ recordMic, scope })}
+                  onPress={() => onConfirm({ audioSource })}
                   containerStyle={styles.flexBtn}
                   style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
                 >
@@ -180,18 +170,14 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: 1,
     padding: 16,
-    gap: 14,
+    gap: 16,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingVertical: 6,
-    borderBottomWidth: 1,
+  block: {
+    gap: 8,
   },
-  rowLabel: {
-    fontSize: 14,
+  sectionHead: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   actions: {
     flexDirection: 'row',

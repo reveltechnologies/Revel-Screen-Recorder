@@ -6,6 +6,7 @@ export type ResolutionOption = 'original' | '1080' | '720' | '480';
 export type FpsOption = 60 | 30 | 24;
 export type BitrateOption = 0 | 16 | 12 | 8 | 4; // 0 = Auto
 export type CaptureScope = 'whole' | 'single';
+export type AudioSourceOption = 'none' | 'mic' | 'app' | 'both';
 export type CountdownOption = 0 | 3 | 5;
 export type BallOpacityOption = 35 | 55 | 75;
 
@@ -16,7 +17,7 @@ export interface AppSettings {
   fps: FpsOption;
   bitrateMbps: BitrateOption;
   countdownSec: CountdownOption;
-  defaultMic: boolean;
+  defaultAudioSource: AudioSourceOption;
   defaultScope: CaptureScope;
   showFloatingBall: boolean;
   hideBallInRecording: boolean;
@@ -37,7 +38,7 @@ export function createDefaultSettings(): AppSettings {
     fps: 60,
     bitrateMbps: 0,
     countdownSec: 3,
-    defaultMic: true,
+    defaultAudioSource: 'mic',
     defaultScope: 'whole',
     showFloatingBall: true,
     hideBallInRecording: true,
@@ -101,6 +102,18 @@ export async function loadSettings(): Promise<AppSettings> {
         ? parsed.countdownSec
         : defaults.countdownSec;
 
+    const validAudioSource: AudioSourceOption =
+      parsed.defaultAudioSource === 'none' ||
+      parsed.defaultAudioSource === 'mic' ||
+      parsed.defaultAudioSource === 'app' ||
+      parsed.defaultAudioSource === 'both'
+        ? parsed.defaultAudioSource
+        : typeof (parsed as { defaultMic?: unknown }).defaultMic === 'boolean'
+          ? (parsed as { defaultMic: boolean }).defaultMic
+            ? 'mic'
+            : 'none'
+          : defaults.defaultAudioSource;
+
     const validScope: CaptureScope =
       parsed.defaultScope === 'whole' || parsed.defaultScope === 'single'
         ? parsed.defaultScope
@@ -118,7 +131,7 @@ export async function loadSettings(): Promise<AppSettings> {
       fps: validFps,
       bitrateMbps: validBitrate,
       countdownSec: validCountdown,
-      defaultMic: typeof parsed.defaultMic === 'boolean' ? parsed.defaultMic : defaults.defaultMic,
+      defaultAudioSource: validAudioSource,
       defaultScope: validScope,
       showFloatingBall:
         typeof parsed.showFloatingBall === 'boolean'

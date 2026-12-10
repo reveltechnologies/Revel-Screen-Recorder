@@ -8,7 +8,6 @@ import {
   Platform,
   Pressable,
   SafeAreaView,
-  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -33,12 +32,17 @@ import { SPRING_GENTLE, USE_NATIVE_DRIVER } from './lib/anim';
 import { I18nContext, translate, type TranslationKey } from './lib/i18n';
 import {
   isNativeRecorderAvailable,
+  nativeBeginRecording,
+  nativeCancelPendingCapture,
+  nativeCheckPermissions,
   nativeDeleteRecording,
   nativeOpenRecording,
   nativePauseRecording,
+  nativeRequestPermissions,
+  nativeRequestScreenCapture,
   nativeResumeRecording,
+  nativeSetSystemBars,
   nativeShareRecording,
-  nativeStartRecording,
   nativeStopRecording,
   subscribeRecorderEvents,
   type RecordingState,
@@ -57,6 +61,7 @@ import {
   loadSettings,
   saveSettings,
   type AppSettings,
+  type AudioSourceOption,
   type CaptureScope,
 } from './lib/settingsStore';
 import {
@@ -91,11 +96,12 @@ export default function App() {
   const [recordingState, setRecordingState] = useState<RecordingState>('idle');
   const [elapsedSec, setElapsedSec] = useState(0);
   const [countdown, setCountdown] = useState<number | null>(null);
-  const [activeMic, setActiveMic] = useState(true);
-  const [activeScope, setActiveScope] = useState<CaptureScope>('whole');
+  const [activeAudioSource, setActiveAudioSource] = useState<AudioSourceOption>('mic');
+  const [activeScope] = useState<CaptureScope>('whole');
   const [activeFileName, setActiveFileName] = useState('');
   const [toast, setToast] = useState<string | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
+  const [allPermissionsGranted, setAllPermissionsGranted] = useState(!isNativeRecorderAvailable);
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const countdownTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -112,6 +118,10 @@ export default function App() {
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
   const theme = useMemo(() => getThemePalette(settings.theme), [settings.theme]);
+
+  useEffect(() => {
+    nativeSetSystemBars(theme.bg, theme.isDark);
+  }, [theme.bg, theme.isDark]);
 
   const t = useCallback(
     (key: TranslationKey, vars?: Record<string, string | number>) =>
@@ -137,10 +147,16 @@ export default function App() {
     void listRecordings().then(setRecordings);
   }, []);
 
-  // Check Google Play for app updates on open and when returning to foreground
+  // Check Google Play for app updates and sync Android permissions on open / foreground resume
   useEffect(() => {
     let active = true;
+    const refreshPermissions = () => {
+      void nativeCheckPermissions().then((status) => {
+        if (active) setAllPermissionsGranted(status.allGranted);
+      });
+    };
     const runCheck = () => {
+      refreshPermissions();
       void checkForUpdate().then((info) => {
         if (!active || !info) return;
         if (isUpdateDismissed(info.dismissKey)) return;
@@ -257,7 +273,7 @@ export default function App() {
             resolution:
               settings.resolution === 'original' ? 'Orig' : `${settings.resolution}p`,
             fps: settings.fps,
-            hasMic: activeMic,
+            hasMic: activeAudioSource === 'mic' || activeAudioSource === 'both',
             scope: activeScope,
             createdAt: Date.now(),
           };
@@ -267,7 +283,7 @@ export default function App() {
       }
     });
     return unsub;
-  }, [activeMic, activeScope, notify, settings.fps, settings.rememberHistory, settings.resolution, t]);
+  }, [activeAudioSource, activeScope, notify, settings.fps, settings.rememberHistory, settings.resolution, t]);
 
   useEffect(() => {
     if (isNativeRecorderAvailable) return;
@@ -285,18 +301,17 @@ export default function App() {
   }, [recordingState]);
 
   const beginCapture = useCallback(
-    async (recordMic: boolean, scope: CaptureScope) => {
+    async (audioSource: AudioSourceOption) => {
       const fileName = formatOutputFileName(settings.filePrefix, settings.fileSuffix);
-      setActiveMic(recordMic);
-      setActiveScope(scope);
+      setActiveAudioSource(audioSource);
       setActiveFileName(fileName);
       setElapsedSec(0);
 
       if (isNativeRecorderAvailable) {
         try {
-          const started = await nativeStartRecording({
-            recordMic,
-            scope,
+          const started = await nativeBeginRecording({
+            audioSource,
+            scope: 'whole',
             resolution: settings.resolution,
             fps: settings.fps,
             bitrateMbps: settings.bitrateMbps,
@@ -331,10 +346,24 @@ export default function App() {
   );
 
   const handleConfirmSetup = useCallback(
-    (choices: { recordMic: boolean; scope: CaptureScope }) => {
+    async (choices: { audioSource: AudioSourceOption }) => {
       setSetupOpen(false);
+
+      if (isNativeRecorderAvailable) {
+        try {
+          const consented = await nativeRequestScreenCapture();
+          if (!consented) {
+            notify(t('record.permissionDenied'));
+            return;
+          }
+        } catch {
+          notify(t('record.permissionDenied'));
+          return;
+        }
+      }
+
       if (settings.countdownSec <= 0) {
-        void beginCapture(choices.recordMic, choices.scope);
+        void beginCapture(choices.audioSource);
         return;
       }
 
@@ -349,13 +378,13 @@ export default function App() {
             countdownTimerRef.current = null;
           }
           setCountdown(null);
-          void beginCapture(choices.recordMic, choices.scope);
+          void beginCapture(choices.audioSource);
         } else {
           setCountdown(remaining);
         }
       }, 1000);
     },
-    [beginCapture, settings.countdownSec],
+    [beginCapture, notify, settings.countdownSec, t],
   );
 
   const cancelCountdown = useCallback(() => {
@@ -364,6 +393,7 @@ export default function App() {
       countdownTimerRef.current = null;
     }
     setCountdown(null);
+    nativeCancelPendingCapture();
   }, []);
 
   // Android hardware back button QoL
@@ -449,7 +479,7 @@ export default function App() {
           sizeBytes: Math.max(1, duration) * (settings.bitrateMbps || 8) * 125_000,
           resolution: settings.resolution === 'original' ? 'Orig' : `${settings.resolution}p`,
           fps: settings.fps,
-          hasMic: activeMic,
+          hasMic: activeAudioSource === 'mic' || activeAudioSource === 'both',
           scope: activeScope,
           createdAt: Date.now(),
         };
@@ -466,7 +496,7 @@ export default function App() {
         sizeBytes: saved.sizeBytes,
         resolution: settings.resolution === 'original' ? 'Orig' : `${settings.resolution}p`,
         fps: settings.fps,
-        hasMic: activeMic,
+        hasMic: activeAudioSource === 'mic' || activeAudioSource === 'both',
         scope: activeScope,
         createdAt: Date.now(),
       };
@@ -474,7 +504,7 @@ export default function App() {
       setRecordings(updated);
       notify(t('common.saved'));
     }
-  }, [activeFileName, activeMic, activeScope, elapsedSec, notify, settings, t]);
+  }, [activeFileName, activeAudioSource, activeScope, elapsedSec, notify, settings, t]);
 
   const handlePlayEntry = useCallback(async (entry: RecordingEntry) => {
     if (isNativeRecorderAvailable) {
@@ -590,11 +620,10 @@ export default function App() {
 
   const resSummary =
     settings.resolution === 'original' ? t('settings.resolution.original') : `${settings.resolution}p`;
-  const topInset = Platform.OS === 'android' ? (RNStatusBar.currentHeight ?? 0) : 0;
 
   return (
     <I18nContext.Provider value={{ locale: settings.language, t }}>
-      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg, paddingTop: topInset }]}>
+      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]}>
         <StatusBar style={theme.isDark ? 'light' : 'dark'} />
 
         {!isNativeRecorderAvailable && (
@@ -689,17 +718,32 @@ export default function App() {
                         <RecordTabIcon size={22} color={theme.textMuted} />
                       </View>
                       <AnimatedButton
-                        onPress={() => setSetupOpen(true)}
+                        onPress={() => {
+                          if (!allPermissionsGranted) {
+                            void nativeRequestPermissions().then(() =>
+                              nativeCheckPermissions().then((s) =>
+                                setAllPermissionsGranted(s.allGranted),
+                              ),
+                            );
+                          } else {
+                            setSetupOpen(true);
+                          }
+                        }}
                         style={[
                           styles.startBtn,
                           {
-                            backgroundColor: theme.surface,
-                            borderColor: theme.borderStrong,
+                            backgroundColor: allPermissionsGranted ? theme.surface : theme.accent,
+                            borderColor: allPermissionsGranted ? theme.borderStrong : theme.accent,
                           },
                         ]}
                       >
-                        <Text style={[styles.startBtnText, { color: theme.text }]}>
-                          {t('record.start')}
+                        <Text
+                          style={[
+                            styles.startBtnText,
+                            { color: allPermissionsGranted ? theme.text : '#ffffff' },
+                          ]}
+                        >
+                          {allPermissionsGranted ? t('record.start') : t('record.givePermission')}
                         </Text>
                       </AnimatedButton>
                       <Text style={[styles.metaLine, { color: theme.textMuted }]}>
@@ -738,9 +782,7 @@ export default function App() {
                       </Text>
 
                       <Text style={[styles.metaLine, { color: theme.textMuted }]}>
-                        {activeScope === 'whole' ? t('record.wholeScreen') : t('record.singleApp')}
-                        {' · '}
-                        {activeMic ? t('record.mic') : t('record.muted')}
+                        {t(`audio.${activeAudioSource}`)}
                       </Text>
 
                       <View style={styles.liveActionRow}>
@@ -859,11 +901,10 @@ export default function App() {
 
         <StartRecordingModal
           visible={setupOpen}
-          defaultMic={settings.defaultMic}
-          defaultScope={settings.defaultScope}
+          defaultAudioSource={settings.defaultAudioSource}
           theme={theme}
           onCancel={() => setSetupOpen(false)}
-          onConfirm={handleConfirmSetup}
+          onConfirm={(choices) => void handleConfirmSetup(choices)}
         />
 
         <UpdatePrompt

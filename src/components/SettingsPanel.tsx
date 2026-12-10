@@ -15,6 +15,7 @@ import {
   createDefaultSettings,
   formatOutputFileName,
   type AppSettings,
+  type AudioSourceOption,
   type BallOpacityOption,
   type BitrateOption,
   type CountdownOption,
@@ -87,6 +88,13 @@ export function SettingsPanel({
     { id: 35, label: '35%' },
     { id: 55, label: '55%' },
     { id: 75, label: '75%' },
+  ];
+
+  const audioOptions: { id: AudioSourceOption; label: string }[] = [
+    { id: 'none', label: t('audio.none') },
+    { id: 'mic', label: t('audio.mic') },
+    { id: 'app', label: t('audio.app') },
+    { id: 'both', label: t('audio.both') },
   ];
 
   function handleReset() {
@@ -254,13 +262,17 @@ export function SettingsPanel({
             />
           </View>
 
-          <ToggleRow
-            label={t('modal.mic')}
-            checked={settings.defaultMic}
-            theme={theme}
-            borderTop
-            onChange={(defaultMic) => onChangeSettings({ ...settings, defaultMic })}
-          />
+          <View style={[styles.settingBlock, { borderTopWidth: 1, borderTopColor: theme.border }]}>
+            <Text style={[styles.rowLabel, { color: theme.text }]}>{t('audio.label')}</Text>
+            <SegmentedControl
+              options={audioOptions}
+              value={settings.defaultAudioSource}
+              onChange={(defaultAudioSource) =>
+                onChangeSettings({ ...settings, defaultAudioSource })
+              }
+              theme={theme}
+            />
+          </View>
 
           <ToggleRow
             label={t('settings.floatingBall')}

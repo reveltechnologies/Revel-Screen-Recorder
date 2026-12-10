@@ -1,10 +1,17 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
-import type { CaptureScope, ResolutionOption } from './settingsStore';
+import type { AudioSourceOption, CaptureScope, ResolutionOption } from './settingsStore';
 
 export type RecordingState = 'idle' | 'recording' | 'paused';
 
+export interface PermissionsStatus {
+  microphone: boolean;
+  notifications: boolean;
+  overlay: boolean;
+  allGranted: boolean;
+}
+
 export interface StartRecordingConfig {
-  recordMic: boolean;
+  audioSource: AudioSourceOption;
   scope: CaptureScope;
   resolution: ResolutionOption;
   fps: number;
@@ -34,7 +41,11 @@ export interface RecorderStateEvent {
 }
 
 interface NativeRecorderSpec {
-  startRecording(config: StartRecordingConfig): Promise<boolean>;
+  checkPermissions(): Promise<PermissionsStatus>;
+  requestPermissions(): Promise<boolean>;
+  requestScreenCapture(): Promise<boolean>;
+  cancelPendingCapture(): void;
+  beginRecording(config: StartRecordingConfig): Promise<boolean>;
   pauseRecording(): Promise<void>;
   resumeRecording(): Promise<void>;
   stopRecording(): Promise<{
@@ -47,6 +58,7 @@ interface NativeRecorderSpec {
   shareRecordingFile(filePath: string): Promise<void>;
   deleteRecordingFile(filePath: string): Promise<boolean>;
   getStatus(): Promise<RecorderStateEvent>;
+  setSystemBars?(bgHex: string, isDark: boolean): void;
 }
 
 const nativeModule: NativeRecorderSpec | undefined =
@@ -67,9 +79,30 @@ export function subscribeRecorderEvents(
   return () => sub.remove();
 }
 
-export async function nativeStartRecording(config: StartRecordingConfig): Promise<boolean> {
+export async function nativeCheckPermissions(): Promise<PermissionsStatus> {
+  if (!nativeModule) {
+    return { microphone: true, notifications: true, overlay: true, allGranted: true };
+  }
+  return nativeModule.checkPermissions();
+}
+
+export async function nativeRequestPermissions(): Promise<boolean> {
   if (!nativeModule) return true;
-  return nativeModule.startRecording(config);
+  return nativeModule.requestPermissions();
+}
+
+export async function nativeRequestScreenCapture(): Promise<boolean> {
+  if (!nativeModule) return true;
+  return nativeModule.requestScreenCapture();
+}
+
+export function nativeCancelPendingCapture(): void {
+  nativeModule?.cancelPendingCapture();
+}
+
+export async function nativeBeginRecording(config: StartRecordingConfig): Promise<boolean> {
+  if (!nativeModule) return true;
+  return nativeModule.beginRecording(config);
 }
 
 export async function nativePauseRecording(): Promise<void> {
@@ -100,4 +133,8 @@ export async function nativeShareRecording(filePath: string): Promise<void> {
 export async function nativeDeleteRecording(filePath: string): Promise<void> {
   if (!nativeModule) return;
   await nativeModule.deleteRecordingFile(filePath);
+}
+
+export function nativeSetSystemBars(bgHex: string, isDark: boolean): void {
+  nativeModule?.setSystemBars?.(bgHex, isDark);
 }

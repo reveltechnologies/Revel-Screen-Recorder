@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
+  Easing,
   PanResponder,
+  Pressable,
   StyleSheet,
   Text,
   useWindowDimensions,
@@ -29,6 +31,7 @@ interface FloatingBallPreviewProps {
 }
 
 const BALL_SIZE = 52;
+const SUB_SIZE = 40;
 const EDGE_MARGIN = 10;
 
 export function FloatingBallPreview({
@@ -47,7 +50,6 @@ export function FloatingBallPreview({
   const { width, height } = useWindowDimensions();
   const [expanded, setExpanded] = useState(false);
   const [menuRendered, setMenuRendered] = useState(false);
-  const [dockedLeft, setDockedLeft] = useState(false);
 
   const notifY = useRef(new Animated.Value(-20)).current;
   const notifOpacity = useRef(new Animated.Value(0)).current;
@@ -87,14 +89,17 @@ export function FloatingBallPreview({
   useEffect(() => {
     if (expanded) {
       setMenuRendered(true);
-      Animated.spring(expandAnim, {
+      Animated.timing(expandAnim, {
         toValue: 1,
-        ...SPRING_SNAPPY,
+        duration: 140,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: USE_NATIVE_DRIVER,
       }).start();
     } else if (menuRendered) {
       Animated.timing(expandAnim, {
         toValue: 0,
-        duration: 150,
+        duration: 120,
+        easing: Easing.in(Easing.cubic),
         useNativeDriver: USE_NATIVE_DRIVER,
       }).start(({ finished }) => {
         if (finished) setMenuRendered(false);
@@ -114,12 +119,14 @@ export function FloatingBallPreview({
           });
           ballPos.setValue({ x: 0, y: 0 });
         },
-        onPanResponderMove: Animated.event([null, { dx: ballPos.x, dy: ballPos.y }], {
-          useNativeDriver: false,
-        }),
+        onPanResponderMove: (_, gs) => {
+          if (Math.abs(gs.dx) > 6 || Math.abs(gs.dy) > 6) {
+            ballPos.setValue({ x: gs.dx, y: gs.dy });
+          }
+        },
         onPanResponderRelease: (_, gs) => {
           ballPos.flattenOffset();
-          if (Math.abs(gs.dx) < 5 && Math.abs(gs.dy) < 5) {
+          if (Math.abs(gs.dx) <= 6 && Math.abs(gs.dy) <= 6) {
             setExpanded((prev) => !prev);
             return;
           }
@@ -129,12 +136,11 @@ export function FloatingBallPreview({
           const snapLeft = currentPosRef.current.x + BALL_SIZE / 2 < width / 2;
           const targetX = snapLeft ? EDGE_MARGIN : maxX;
           const targetY = Math.max(minY, Math.min(maxY, currentPosRef.current.y));
-          setDockedLeft(snapLeft);
 
-          Animated.spring(ballPos, {
+          Animated.timing(ballPos, {
             toValue: { x: targetX, y: targetY },
-            damping: 22,
-            stiffness: 260,
+            duration: 180,
+            easing: Easing.out(Easing.cubic),
             useNativeDriver: false,
           }).start();
         },
@@ -147,15 +153,6 @@ export function FloatingBallPreview({
   const isPaused = recordingState === 'paused';
   const elapsedMin = Math.floor(elapsedSec / 60);
   const formattedTime = formatDuration(elapsedSec);
-
-  const menuScale = expandAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.85, 1],
-  });
-  const menuTranslateY = expandAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [12, 0],
-  });
 
   return (
     <>
@@ -221,7 +218,6 @@ export function FloatingBallPreview({
           style={[
             styles.ballAnchor,
             {
-              alignItems: dockedLeft ? 'flex-start' : 'flex-end',
               transform: [{ translateX: ballPos.x }, { translateY: ballPos.y }],
             },
           ]}
@@ -230,22 +226,20 @@ export function FloatingBallPreview({
             <Animated.View
               style={[
                 styles.bubbleColumn,
-                dockedLeft ? styles.bubbleLeft : styles.bubbleRight,
                 {
-                  alignItems: dockedLeft ? 'flex-start' : 'flex-end',
                   opacity: expandAnim,
-                  transform: [{ scale: menuScale }, { translateY: menuTranslateY }],
                 },
               ]}
             >
-              <AnimatedButton
+              <Pressable
                 onPress={() => {
                   setExpanded(false);
                   if (isPaused) onResume();
                   else onPause();
                 }}
+                accessibilityLabel={isPaused ? t('bubble.resume') : t('bubble.pause')}
                 style={[
-                  styles.bubble,
+                  styles.subCircle,
                   {
                     backgroundColor: theme.surface2,
                     borderColor: theme.borderStrong,
@@ -253,52 +247,45 @@ export function FloatingBallPreview({
                 ]}
               >
                 {isPaused ? (
-                  <PlayIcon size={14} color={theme.accentText} />
+                  <PlayIcon size={15} color={theme.accentText} />
                 ) : (
-                  <PauseIcon size={14} color={theme.warn} />
+                  <PauseIcon size={15} color={theme.warn} />
                 )}
-                <Text style={[styles.bubbleLabel, { color: theme.text }]}>
-                  {isPaused ? t('bubble.resume') : t('bubble.pause')}
-                </Text>
-              </AnimatedButton>
+              </Pressable>
 
-              <AnimatedButton
+              <Pressable
                 onPress={() => {
                   setExpanded(false);
                   onStop();
                 }}
+                accessibilityLabel={t('bubble.stop')}
                 style={[
-                  styles.bubble,
+                  styles.subCircle,
                   {
                     backgroundColor: theme.surface2,
                     borderColor: theme.dangerBorder,
                   },
                 ]}
               >
-                <StopIcon size={14} color={theme.danger} />
-                <Text style={[styles.bubbleLabel, { color: theme.danger }]}>
-                  {t('bubble.stop')}
-                </Text>
-              </AnimatedButton>
+                <StopIcon size={15} color={theme.danger} />
+              </Pressable>
 
-              <AnimatedButton
+              <Pressable
                 onPress={() => {
                   setExpanded(false);
                   onOpenApp();
                 }}
+                accessibilityLabel={t('bubble.app')}
                 style={[
-                  styles.bubble,
+                  styles.subCircle,
                   {
                     backgroundColor: theme.surface2,
                     borderColor: theme.borderStrong,
                   },
                 ]}
               >
-                <HomeIcon size={14} color={theme.text} />
-                <Text style={[styles.bubbleLabel, { color: theme.text }]}>
-                  {t('bubble.app')}
-                </Text>
-              </AnimatedButton>
+                <HomeIcon size={16} color={theme.text} />
+              </Pressable>
             </Animated.View>
           )}
 
@@ -379,35 +366,26 @@ const styles = StyleSheet.create({
     width: BALL_SIZE,
     height: BALL_SIZE,
     zIndex: 50,
+    alignItems: 'center',
   },
   bubbleColumn: {
     position: 'absolute',
     bottom: BALL_SIZE + 8,
-    gap: 6,
-  },
-  bubbleLeft: {
-    left: 0,
-  },
-  bubbleRight: {
-    right: 0,
-  },
-  bubble: {
-    flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    borderRadius: 20,
+    gap: 8,
+  },
+  subCircle: {
+    width: SUB_SIZE,
+    height: SUB_SIZE,
+    borderRadius: SUB_SIZE / 2,
     borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
     shadowColor: '#000',
     shadowOpacity: 0.35,
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
     elevation: 8,
-  },
-  bubbleLabel: {
-    fontSize: 12,
-    fontWeight: '600',
   },
   sideBall: {
     width: BALL_SIZE,

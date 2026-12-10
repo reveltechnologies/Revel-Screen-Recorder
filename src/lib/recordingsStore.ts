@@ -54,7 +54,15 @@ export async function listRecordings(): Promise<RecordingEntry[]> {
 
 export async function addRecording(entry: RecordingEntry): Promise<RecordingEntry[]> {
   const existing = await listRecordings();
-  const next = [entry, ...existing.filter((item) => item.id !== entry.id)].slice(0, MAX_ENTRIES);
+  const next = [
+    entry,
+    ...existing.filter(
+      (item) =>
+        item.id !== entry.id &&
+        item.filePath !== entry.filePath &&
+        item.fileName !== entry.fileName,
+    ),
+  ].slice(0, MAX_ENTRIES);
   try {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {

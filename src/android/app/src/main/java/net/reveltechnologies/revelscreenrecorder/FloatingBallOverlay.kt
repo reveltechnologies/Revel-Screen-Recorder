@@ -2,8 +2,12 @@ package net.reveltechnologies.revelscreenrecorder
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.provider.Settings
@@ -34,12 +38,85 @@ class FloatingBallOverlay(
   private var menuLayout: LinearLayout? = null
   private var ballView: LinearLayout? = null
   private var timerText: TextView? = null
-  private var pauseBubbleText: TextView? = null
+  private var pauseIconView: BubbleIconView? = null
   private var layoutParams: WindowManager.LayoutParams? = null
   private var snapAnimator: ValueAnimator? = null
   private var expanded = false
   private var isPaused = false
   private var lastMenuOffsetY = 0
+
+  private enum class IconKind { PAUSE, RESUME, STOP, HOME }
+
+  private inner class BubbleIconView(
+    ctx: Context,
+    var kind: IconKind,
+    var iconColor: Int
+  ) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val path = Path()
+    private val rect = RectF()
+
+    override fun onDraw(canvas: Canvas) {
+      super.onDraw(canvas)
+      val w = width.toFloat()
+      val h = height.toFloat()
+      val cx = w / 2f
+      val cy = h / 2f
+
+      paint.color = iconColor
+      when (kind) {
+        IconKind.PAUSE -> {
+          paint.style = Paint.Style.FILL
+          val barW = w * 0.13f
+          val barH = h * 0.38f
+          val gap = w * 0.10f
+          val r = barW * 0.35f
+          rect.set(cx - gap / 2f - barW, cy - barH / 2f, cx - gap / 2f, cy + barH / 2f)
+          canvas.drawRoundRect(rect, r, r, paint)
+          rect.set(cx + gap / 2f, cy - barH / 2f, cx + gap / 2f + barW, cy + barH / 2f)
+          canvas.drawRoundRect(rect, r, r, paint)
+        }
+        IconKind.RESUME -> {
+          paint.style = Paint.Style.FILL
+          val s = w * 0.21f
+          path.reset()
+          path.moveTo(cx - s * 0.65f, cy - s)
+          path.lineTo(cx + s * 1.05f, cy)
+          path.lineTo(cx - s * 0.65f, cy + s)
+          path.close()
+          canvas.drawPath(path, paint)
+        }
+        IconKind.STOP -> {
+          paint.style = Paint.Style.FILL
+          val s = w * 0.34f
+          val r = s * 0.2f
+          rect.set(cx - s / 2f, cy - s / 2f, cx + s / 2f, cy + s / 2f)
+          canvas.drawRoundRect(rect, r, r, paint)
+        }
+        IconKind.HOME -> {
+          paint.style = Paint.Style.STROKE
+          paint.strokeWidth = dp(2).toFloat()
+          paint.strokeCap = Paint.Cap.ROUND
+          paint.strokeJoin = Paint.Join.ROUND
+          val halfW = w * 0.22f
+          val roofY = cy - h * 0.04f
+          val topY = cy - h * 0.21f
+          val botY = cy + h * 0.20f
+          path.reset()
+          path.moveTo(cx - halfW, roofY)
+          path.lineTo(cx, topY)
+          path.lineTo(cx + halfW, roofY)
+          canvas.drawPath(path, paint)
+          path.reset()
+          path.moveTo(cx - halfW * 0.78f, roofY)
+          path.lineTo(cx - halfW * 0.78f, botY)
+          path.lineTo(cx + halfW * 0.78f, botY)
+          path.lineTo(cx + halfW * 0.78f, roofY)
+          canvas.drawPath(path, paint)
+        }
+      }
+    }
+  }
 
   private fun dp(value: Int): Int =
     TypedValue.applyDimension(
@@ -61,14 +138,12 @@ class FloatingBallOverlay(
       WindowManager.LayoutParams.TYPE_PHONE
     }
 
-    var flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+    val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
       WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-    if (hideInRecording) {
-      flags = flags or WindowManager.LayoutParams.FLAG_SECURE
-    }
 
     val metrics = context.resources.displayMetrics
     val ballSize = dp(52)
+    val subSize = dp(40)
     val edgeMargin = dp(10)
     val maxX = (metrics.widthPixels - ballSize - edgeMargin).coerceAtLeast(edgeMargin)
 
@@ -86,35 +161,50 @@ class FloatingBallOverlay(
 
     val root = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
-      gravity = Gravity.END
+      gravity = Gravity.CENTER_HORIZONTAL
     }
 
     val menu = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
-      gravity = Gravity.END
+      gravity = Gravity.CENTER_HORIZONTAL
       visibility = View.GONE
       alpha = 0f
       setPadding(0, 0, 0, dp(8))
     }
 
-    val pauseBubble = createBubble(pauseLabel, Color.parseColor("#EAB308")) {
+    val pauseBubble = createCircleBubble(
+      kind = IconKind.PAUSE,
+      iconColor = Color.parseColor("#EAB308"),
+      borderColor = Color.parseColor("#3F434C"),
+      contentDesc = pauseLabel
+    ) {
       collapse()
       onPauseOrResume()
     }
-    pauseBubbleText = pauseBubble
-    menu.addView(pauseBubble, bubbleLayoutParams())
+    pauseIconView = pauseBubble
+    menu.addView(pauseBubble, subBubbleLayoutParams(subSize))
 
-    val stopBubble = createBubble(stopLabel, Color.parseColor("#F87171")) {
+    val stopBubble = createCircleBubble(
+      kind = IconKind.STOP,
+      iconColor = Color.parseColor("#F87171"),
+      borderColor = Color.parseColor("#7F3939"),
+      contentDesc = stopLabel
+    ) {
       collapse()
       onStop()
     }
-    menu.addView(stopBubble, bubbleLayoutParams())
+    menu.addView(stopBubble, subBubbleLayoutParams(subSize))
 
-    val appBubble = createBubble(openAppLabel, Color.parseColor("#F2F3F5")) {
+    val appBubble = createCircleBubble(
+      kind = IconKind.HOME,
+      iconColor = Color.parseColor("#F2F3F5"),
+      borderColor = Color.parseColor("#3F434C"),
+      contentDesc = openAppLabel
+    ) {
       collapse()
       onOpenApp()
     }
-    menu.addView(appBubble, bubbleLayoutParams())
+    menu.addView(appBubble, subBubbleLayoutParams(subSize))
 
     val ball = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
@@ -157,37 +247,34 @@ class FloatingBallOverlay(
           initialTouchX = event.rawX
           initialTouchY = event.rawY
           moved = false
-          ball.animate().scaleX(0.92f).scaleY(0.92f).setDuration(90L).start()
           true
         }
         MotionEvent.ACTION_MOVE -> {
           val dx = (event.rawX - initialTouchX).toInt()
           val dy = (event.rawY - initialTouchY).toInt()
-          if (abs(dx) > dp(4) || abs(dy) > dp(4)) {
+          if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
             moved = true
           }
-          params.x = (initialX + dx).coerceIn(0, metrics.widthPixels - ballSize)
-          params.y = (initialY + dy).coerceIn(dp(24), metrics.heightPixels - ballSize - dp(24))
-          try {
-            windowManager.updateViewLayout(root, params)
-          } catch (_: Exception) {
+          if (moved) {
+            params.x = (initialX + dx).coerceIn(0, metrics.widthPixels - ballSize)
+            params.y = (initialY + dy).coerceIn(dp(24), metrics.heightPixels - ballSize - dp(24))
+            try {
+              windowManager.updateViewLayout(root, params)
+            } catch (_: Exception) {
+            }
           }
           true
         }
         MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-          ball.animate().scaleX(1f).scaleY(1f).setDuration(120L).start()
           if (!moved && event.action == MotionEvent.ACTION_UP) {
             toggleMenu()
           } else if (moved) {
             val snapLeft = params.x + ballSize / 2 < metrics.widthPixels / 2
             val targetX = if (snapLeft) edgeMargin else maxX
-            val align = if (snapLeft) Gravity.START else Gravity.END
-            root.gravity = align
-            menu.gravity = align
 
             snapAnimator?.cancel()
             snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
-              duration = 220L
+              duration = 200L
               interpolator = DecelerateInterpolator()
               addUpdateListener { anim ->
                 params.x = anim.animatedValue as Int
@@ -228,27 +315,27 @@ class FloatingBallOverlay(
     }
   }
 
-  private fun createBubble(label: String, textColor: Int, onClick: () -> Unit): TextView {
-    return TextView(context).apply {
-      text = label
-      setTextColor(textColor)
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-      setPadding(dp(12), dp(8), dp(12), dp(8))
+  private fun createCircleBubble(
+    kind: IconKind,
+    iconColor: Int,
+    borderColor: Int,
+    contentDesc: String,
+    onClick: () -> Unit
+  ): BubbleIconView {
+    return BubbleIconView(context, kind, iconColor).apply {
+      contentDescription = contentDesc
       background = GradientDrawable().apply {
-        cornerRadius = dp(18).toFloat()
+        shape = GradientDrawable.OVAL
         setColor(Color.parseColor("#2B2E34"))
-        setStroke(dp(1), Color.parseColor("#3F434C"))
+        setStroke(dp(1), borderColor)
       }
       setOnClickListener { onClick() }
     }
   }
 
-  private fun bubbleLayoutParams(): LinearLayout.LayoutParams {
-    return LinearLayout.LayoutParams(
-      LinearLayout.LayoutParams.WRAP_CONTENT,
-      LinearLayout.LayoutParams.WRAP_CONTENT
-    ).apply {
-      bottomMargin = dp(6)
+  private fun subBubbleLayoutParams(size: Int): LinearLayout.LayoutParams {
+    return LinearLayout.LayoutParams(size, size).apply {
+      bottomMargin = dp(8)
     }
   }
 
@@ -274,18 +361,12 @@ class FloatingBallOverlay(
     } catch (_: Exception) {
     }
     menu.alpha = 0f
-    menu.translationY = dp(10).toFloat()
-    menu.scaleX = 0.9f
-    menu.scaleY = 0.9f
     menu.animate()
       .alpha(1f)
-      .translationY(0f)
-      .scaleX(1f)
-      .scaleY(1f)
-      .setDuration(170L)
+      .setDuration(130L)
       .setInterpolator(DecelerateInterpolator())
       .start()
-    ballView?.animate()?.alpha(0.96f)?.setDuration(150L)?.start()
+    ballView?.animate()?.alpha(0.96f)?.setDuration(130L)?.start()
   }
 
   private fun collapse() {
@@ -296,10 +377,7 @@ class FloatingBallOverlay(
     menu.animate().cancel()
     menu.animate()
       .alpha(0f)
-      .translationY(dp(10).toFloat())
-      .scaleX(0.9f)
-      .scaleY(0.9f)
-      .setDuration(140L)
+      .setDuration(110L)
       .setInterpolator(DecelerateInterpolator())
       .withEndAction {
         if (!expanded) {
@@ -313,13 +391,18 @@ class FloatingBallOverlay(
         }
       }
       .start()
-    ballView?.animate()?.alpha(ballAlpha)?.setDuration(150L)?.start()
+    ballView?.animate()?.alpha(ballAlpha)?.setDuration(130L)?.start()
   }
 
   fun updateState(elapsedFormatted: String, paused: Boolean) {
     isPaused = paused
     timerText?.text = elapsedFormatted
-    pauseBubbleText?.text = if (paused) resumeLabel else pauseLabel
+    pauseIconView?.apply {
+      kind = if (paused) IconKind.RESUME else IconKind.PAUSE
+      iconColor = Color.parseColor(if (paused) "#4ADE80" else "#EAB308")
+      contentDescription = if (paused) resumeLabel else pauseLabel
+      invalidate()
+    }
     ballView?.background = createBallBackground(paused)
   }
 
@@ -331,7 +414,7 @@ class FloatingBallOverlay(
     menuLayout = null
     ballView = null
     timerText = null
-    pauseBubbleText = null
+    pauseIconView = null
     layoutParams = null
     try {
       windowManager.removeView(view)
