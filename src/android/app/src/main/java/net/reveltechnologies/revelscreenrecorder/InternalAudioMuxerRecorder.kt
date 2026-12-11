@@ -14,6 +14,7 @@ import android.media.MediaMuxer
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.os.Build
+import android.os.Bundle
 import android.view.Surface
 import androidx.annotation.RequiresApi
 import java.io.FileDescriptor
@@ -56,11 +57,6 @@ class InternalAudioMuxerRecorder(
 
   private var videoThread: Thread? = null
   private var audioThread: Thread? = null
-
-  @Volatile
-  private var pauseStartUs = 0L
-  @Volatile
-  private var totalPausedUs = 0L
 
   @SuppressLint("MissingPermission")
   fun start() {
@@ -150,16 +146,23 @@ class InternalAudioMuxerRecorder(
     audioThread = Thread({ encodeAudioLoop(aCodec, appRec, micRec, minBuf) }, "RevelAudioEncoder").apply { start() }
   }
 
+  @Volatile
+  private var needSyncFrameAfterResume = false
+
   fun pause() {
-    if (paused.compareAndSet(false, true)) {
-      pauseStartUs = System.nanoTime() / 1000L
-    }
+    paused.set(true)
   }
 
   fun resume() {
     if (paused.compareAndSet(true, false)) {
-      val nowUs = System.nanoTime() / 1000L
-      totalPausedUs += (nowUs - pauseStartUs).coerceAtLeast(0L)
+      needSyncFrameAfterResume = true
+      try {
+        val params = Bundle().apply {
+          putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+        }
+        videoCodec?.setParameters(params)
+      } catch (_: Exception) {
+      }
     }
   }
 
@@ -172,7 +175,12 @@ class InternalAudioMuxerRecorder(
 
   private fun drainVideoLoop(codec: MediaCodec) {
     val info = MediaCodec.BufferInfo()
-    var lastPtsUs = 0L
+    val frameIntervalUs = (1_000_000L / fps.coerceAtLeast(1))
+    var firstVideoPtsUs = -1L
+    var lastPtsUs = -1L
+    var videoPauseOffsetUs = 0L
+    var wasPaused = false
+
     while (running.get()) {
       val idx = try {
         codec.dequeueOutputBuffer(info, TIMEOUT_US)
@@ -188,17 +196,49 @@ class InternalAudioMuxerRecorder(
         }
       } else if (idx >= 0) {
         val buf = codec.getOutputBuffer(idx)
-        if (buf != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && !paused.get()) {
-          val adjPts = (info.presentationTimeUs - totalPausedUs).coerceAtLeast(lastPtsUs + 1L)
-          lastPtsUs = adjPts
-          info.presentationTimeUs = adjPts
-          synchronized(muxerLock) {
-            if (muxerStarted) {
-              buf.position(info.offset)
-              buf.limit(info.offset + info.size)
-              try {
-                muxer?.writeSampleData(videoTrackIndex, buf, info)
-              } catch (_: Exception) {
+        val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
+        if (paused.get()) {
+          wasPaused = true
+        } else if (buf != null && info.size > 0 && !isConfig) {
+          val isKeyFrame = (info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0
+          if (needSyncFrameAfterResume && !isKeyFrame) {
+            // Wait for fresh I-frame after resume so decoder doesn't freeze on orphaned P-frames
+            try {
+              val params = Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+              }
+              codec.setParameters(params)
+            } catch (_: Exception) {
+            }
+          } else {
+            needSyncFrameAfterResume = false
+            if (firstVideoPtsUs < 0L) {
+              firstVideoPtsUs = info.presentationTimeUs
+            }
+            if (wasPaused && lastPtsUs >= 0L) {
+              val rawNormalized = info.presentationTimeUs - firstVideoPtsUs - videoPauseOffsetUs
+              val pauseGap = rawNormalized - lastPtsUs - frameIntervalUs
+              if (pauseGap > 0L) {
+                videoPauseOffsetUs += pauseGap
+              }
+              wasPaused = false
+            } else {
+              wasPaused = false
+            }
+
+            val normalized = info.presentationTimeUs - firstVideoPtsUs - videoPauseOffsetUs
+            val adjPts = if (lastPtsUs < 0L) 0L else normalized.coerceAtLeast(lastPtsUs + 1L)
+            lastPtsUs = adjPts
+            info.presentationTimeUs = adjPts
+
+            synchronized(muxerLock) {
+              if (muxerStarted) {
+                buf.position(info.offset)
+                buf.limit(info.offset + info.size)
+                try {
+                  muxer?.writeSampleData(videoTrackIndex, buf, info)
+                } catch (_: Exception) {
+                }
               }
             }
           }

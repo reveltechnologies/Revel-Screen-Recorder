@@ -62,6 +62,7 @@
   "settings.countdown": "Geri sayım",
   "settings.countdown.off": "Kapalı",
   "settings.floatingBall": "Yüzen buton",
+  "settings.floatingBallInfo": "Tüm ekran kayıtlarında görünür. Tek uygulama kayıtlarında gizlidir.",
   "settings.hideBallInRecording": "Videoda gizle",
   "settings.ballOpacity": "Şeffaflık",
   "settings.notifications": "Bildirimler",

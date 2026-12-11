@@ -62,6 +62,7 @@
   "settings.countdown": "Countdown",
   "settings.countdown.off": "Off",
   "settings.floatingBall": "Floating button",
+  "settings.floatingBallInfo": "Visible in entire-screen videos. Hidden in single-app recordings.",
   "settings.hideBallInRecording": "Hide in video",
   "settings.ballOpacity": "Opacity",
   "settings.notifications": "Notifications",

@@ -258,12 +258,7 @@ class ScreenRecorderService : Service() {
         mediaRecorder = recorder
       }
 
-      // Android MediaProjection renders FLAG_SECURE overlays as black squares on full-screen capture.
-      // When hideBall is enabled for whole-screen capture, omit the overlay so nothing appears in the video
-      // (recording remains controllable from the ongoing notification). For single-app capture (Android 14+),
-      // system overlays are excluded automatically by Android without FLAG_SECURE.
-      val shouldShowOverlay = showBall && !hideBall
-      if (shouldShowOverlay) {
+      if (showBall) {
         floatingBall = FloatingBallOverlay(
           context = this,
           hideInRecording = false,

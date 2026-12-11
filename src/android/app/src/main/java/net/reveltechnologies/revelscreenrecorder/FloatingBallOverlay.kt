@@ -34,16 +34,16 @@ class FloatingBallOverlay(
   private val onOpenApp: () -> Unit
 ) {
   private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-  private var container: LinearLayout? = null
-  private var menuLayout: LinearLayout? = null
   private var ballView: LinearLayout? = null
+  private var ballParams: WindowManager.LayoutParams? = null
+  private var menuView: LinearLayout? = null
+  private var menuParams: WindowManager.LayoutParams? = null
+  private var menuAttached = false
   private var timerText: TextView? = null
   private var pauseIconView: BubbleIconView? = null
-  private var layoutParams: WindowManager.LayoutParams? = null
   private var snapAnimator: ValueAnimator? = null
   private var expanded = false
   private var isPaused = false
-  private var lastMenuOffsetY = 0
 
   private enum class IconKind { PAUSE, RESUME, STOP, HOME }
 
@@ -125,19 +125,21 @@ class FloatingBallOverlay(
       context.resources.displayMetrics
     ).toInt()
 
-  fun show() {
-    if (container != null) return
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
-      return
-    }
-
-    val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+  private fun overlayWindowType(): Int =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
       WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
     } else {
       @Suppress("DEPRECATION")
       WindowManager.LayoutParams.TYPE_PHONE
     }
 
+  fun show() {
+    if (ballView != null) return
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(context)) {
+      return
+    }
+
+    val overlayType = overlayWindowType()
     val flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
       WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
 
@@ -147,9 +149,9 @@ class FloatingBallOverlay(
     val edgeMargin = dp(10)
     val maxX = (metrics.widthPixels - ballSize - edgeMargin).coerceAtLeast(edgeMargin)
 
-    val params = WindowManager.LayoutParams(
-      WindowManager.LayoutParams.WRAP_CONTENT,
-      WindowManager.LayoutParams.WRAP_CONTENT,
+    val bParams = WindowManager.LayoutParams(
+      ballSize,
+      ballSize,
       overlayType,
       flags,
       PixelFormat.TRANSLUCENT
@@ -159,17 +161,37 @@ class FloatingBallOverlay(
       y = dp(240)
     }
 
-    val root = LinearLayout(context).apply {
+    val ball = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER_HORIZONTAL
+      gravity = Gravity.CENTER
+      background = createBallBackground(paused = false)
+      alpha = ballAlpha
     }
 
+    val dot = View(context).apply {
+      background = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(Color.parseColor("#4ADE80"))
+      }
+    }
+    ball.addView(dot, LinearLayout.LayoutParams(dp(12), dp(12)).apply {
+      bottomMargin = dp(2)
+    })
+
+    val timer = TextView(context).apply {
+      text = "00:00"
+      setTextColor(Color.parseColor("#F2F3F5"))
+      setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
+      gravity = Gravity.CENTER
+    }
+    timerText = timer
+    ball.addView(timer)
+
+    // Separate overlay window for the sub-buttons so the main ball NEVER moves or re-layouts on click
     val menu = LinearLayout(context).apply {
       orientation = LinearLayout.VERTICAL
       gravity = Gravity.CENTER_HORIZONTAL
-      visibility = View.GONE
       alpha = 0f
-      setPadding(0, 0, 0, dp(8))
     }
 
     val pauseBubble = createCircleBubble(
@@ -206,31 +228,15 @@ class FloatingBallOverlay(
     }
     menu.addView(appBubble, subBubbleLayoutParams(subSize))
 
-    val ball = LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL
-      gravity = Gravity.CENTER
-      background = createBallBackground(paused = false)
-      alpha = ballAlpha
+    val mParams = WindowManager.LayoutParams(
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      overlayType,
+      flags,
+      PixelFormat.TRANSLUCENT
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START
     }
-
-    val dot = View(context).apply {
-      background = GradientDrawable().apply {
-        shape = GradientDrawable.OVAL
-        setColor(Color.parseColor("#4ADE80"))
-      }
-    }
-    ball.addView(dot, LinearLayout.LayoutParams(dp(12), dp(12)).apply {
-      bottomMargin = dp(2)
-    })
-
-    val timer = TextView(context).apply {
-      text = "00:00"
-      setTextColor(Color.parseColor("#F2F3F5"))
-      setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f)
-      gravity = Gravity.CENTER
-    }
-    timerText = timer
-    ball.addView(timer)
 
     var initialX = 0
     var initialY = 0
@@ -242,8 +248,8 @@ class FloatingBallOverlay(
       when (event.action) {
         MotionEvent.ACTION_DOWN -> {
           snapAnimator?.cancel()
-          initialX = params.x
-          initialY = params.y
+          initialX = bParams.x
+          initialY = bParams.y
           initialTouchX = event.rawX
           initialTouchY = event.rawY
           moved = false
@@ -253,13 +259,16 @@ class FloatingBallOverlay(
           val dx = (event.rawX - initialTouchX).toInt()
           val dy = (event.rawY - initialTouchY).toInt()
           if (abs(dx) > dp(6) || abs(dy) > dp(6)) {
+            if (!moved && expanded) {
+              collapseImmediate()
+            }
             moved = true
           }
           if (moved) {
-            params.x = (initialX + dx).coerceIn(0, metrics.widthPixels - ballSize)
-            params.y = (initialY + dy).coerceIn(dp(24), metrics.heightPixels - ballSize - dp(24))
+            bParams.x = (initialX + dx).coerceIn(0, metrics.widthPixels - ballSize)
+            bParams.y = (initialY + dy).coerceIn(dp(24), metrics.heightPixels - ballSize - dp(24))
             try {
-              windowManager.updateViewLayout(root, params)
+              windowManager.updateViewLayout(ball, bParams)
             } catch (_: Exception) {
             }
           }
@@ -269,17 +278,17 @@ class FloatingBallOverlay(
           if (!moved && event.action == MotionEvent.ACTION_UP) {
             toggleMenu()
           } else if (moved) {
-            val snapLeft = params.x + ballSize / 2 < metrics.widthPixels / 2
+            val snapLeft = bParams.x + ballSize / 2 < metrics.widthPixels / 2
             val targetX = if (snapLeft) edgeMargin else maxX
 
             snapAnimator?.cancel()
-            snapAnimator = ValueAnimator.ofInt(params.x, targetX).apply {
+            snapAnimator = ValueAnimator.ofInt(bParams.x, targetX).apply {
               duration = 200L
               interpolator = DecelerateInterpolator()
               addUpdateListener { anim ->
-                params.x = anim.animatedValue as Int
+                bParams.x = anim.animatedValue as Int
                 try {
-                  windowManager.updateViewLayout(root, params)
+                  windowManager.updateViewLayout(ball, bParams)
                 } catch (_: Exception) {
                 }
               }
@@ -292,18 +301,15 @@ class FloatingBallOverlay(
       }
     }
 
-    root.addView(menu)
-    root.addView(ball, LinearLayout.LayoutParams(ballSize, ballSize))
-
-    container = root
-    menuLayout = menu
     ballView = ball
-    layoutParams = params
+    ballParams = bParams
+    menuView = menu
+    menuParams = mParams
 
     try {
-      windowManager.addView(root, params)
+      windowManager.addView(ball, bParams)
     } catch (_: Exception) {
-      container = null
+      ballView = null
     }
   }
 
@@ -345,53 +351,78 @@ class FloatingBallOverlay(
 
   private fun expand() {
     expanded = true
-    val menu = menuLayout ?: return
-    val root = container ?: return
-    val params = layoutParams ?: return
+    val menu = menuView ?: return
+    val mParams = menuParams ?: return
+    val bParams = ballParams ?: return
+    val ballSize = dp(52)
+    val subSize = dp(40)
+
     menu.animate().cancel()
     menu.measure(
       View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
       View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
     )
-    lastMenuOffsetY = menu.measuredHeight
-    params.y = (params.y - lastMenuOffsetY).coerceAtLeast(0)
-    menu.visibility = View.VISIBLE
-    try {
-      windowManager.updateViewLayout(root, params)
-    } catch (_: Exception) {
+    val menuH = menu.measuredHeight
+    mParams.x = bParams.x + (ballSize - subSize) / 2
+    mParams.y = (bParams.y - menuH).coerceAtLeast(dp(16))
+
+    if (!menuAttached) {
+      menu.alpha = 0f
+      try {
+        windowManager.addView(menu, mParams)
+        menuAttached = true
+      } catch (_: Exception) {
+        return
+      }
+    } else {
+      try {
+        windowManager.updateViewLayout(menu, mParams)
+      } catch (_: Exception) {
+      }
     }
-    menu.alpha = 0f
+
     menu.animate()
       .alpha(1f)
-      .setDuration(130L)
+      .setDuration(120L)
       .setInterpolator(DecelerateInterpolator())
       .start()
-    ballView?.animate()?.alpha(0.96f)?.setDuration(130L)?.start()
+    ballView?.animate()?.alpha(0.96f)?.setDuration(120L)?.start()
   }
 
   private fun collapse() {
     expanded = false
-    val menu = menuLayout ?: return
-    val root = container ?: return
-    val params = layoutParams ?: return
+    val menu = menuView ?: return
     menu.animate().cancel()
+    if (!menuAttached) return
     menu.animate()
       .alpha(0f)
-      .setDuration(110L)
+      .setDuration(100L)
       .setInterpolator(DecelerateInterpolator())
       .withEndAction {
-        if (!expanded) {
-          menu.visibility = View.GONE
-          params.y = params.y + lastMenuOffsetY
-          lastMenuOffsetY = 0
+        if (!expanded && menuAttached) {
           try {
-            windowManager.updateViewLayout(root, params)
+            windowManager.removeView(menu)
           } catch (_: Exception) {
           }
+          menuAttached = false
         }
       }
       .start()
-    ballView?.animate()?.alpha(ballAlpha)?.setDuration(130L)?.start()
+    ballView?.animate()?.alpha(ballAlpha)?.setDuration(120L)?.start()
+  }
+
+  private fun collapseImmediate() {
+    expanded = false
+    val menu = menuView ?: return
+    menu.animate().cancel()
+    if (menuAttached) {
+      try {
+        windowManager.removeView(menu)
+      } catch (_: Exception) {
+      }
+      menuAttached = false
+    }
+    ballView?.alpha = ballAlpha
   }
 
   fun updateState(elapsedFormatted: String, paused: Boolean) {
@@ -409,16 +440,19 @@ class FloatingBallOverlay(
   fun hide() {
     snapAnimator?.cancel()
     snapAnimator = null
-    val view = container ?: return
-    container = null
-    menuLayout = null
+    collapseImmediate()
+    val ball = ballView
     ballView = null
+    ballParams = null
+    menuView = null
+    menuParams = null
     timerText = null
     pauseIconView = null
-    layoutParams = null
-    try {
-      windowManager.removeView(view)
-    } catch (_: Exception) {
+    if (ball != null) {
+      try {
+        windowManager.removeView(ball)
+      } catch (_: Exception) {
+      }
     }
   }
 }

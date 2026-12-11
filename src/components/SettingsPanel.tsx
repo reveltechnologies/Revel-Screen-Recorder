@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Animated,
   Linking,
@@ -47,6 +47,7 @@ export function SettingsPanel({
   onClearHistory,
 }: SettingsPanelProps) {
   const { t } = useI18n();
+  const [showBallInfo, setShowBallInfo] = useState(false);
   const ballSubAnim = useRef(new Animated.Value(settings.showFloatingBall ? 1 : 0)).current;
 
   useEffect(() => {
@@ -274,13 +275,46 @@ export function SettingsPanel({
             />
           </View>
 
-          <ToggleRow
-            label={t('settings.floatingBall')}
-            checked={settings.showFloatingBall}
-            theme={theme}
-            borderTop
-            onChange={(showFloatingBall) => onChangeSettings({ ...settings, showFloatingBall })}
-          />
+          <View style={[styles.settingRowInline, { borderTopWidth: 1, borderTopColor: theme.border }]}>
+            <View style={styles.labelWithInfo}>
+              <Text style={[styles.rowLabel, { color: theme.text }]}>
+                {t('settings.floatingBall')}
+              </Text>
+              <Pressable
+                onPress={() => setShowBallInfo((prev) => !prev)}
+                accessibilityLabel={t('settings.floatingBallInfo')}
+                hitSlop={8}
+                style={[
+                  styles.infoBadge,
+                  {
+                    borderColor: showBallInfo ? theme.accent : theme.borderStrong,
+                    backgroundColor: showBallInfo ? theme.accentSoft : 'transparent',
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.infoBadgeText,
+                    { color: showBallInfo ? theme.accentText : theme.textMuted },
+                  ]}
+                >
+                  i
+                </Text>
+              </Pressable>
+            </View>
+            <Switch
+              checked={settings.showFloatingBall}
+              onChange={(showFloatingBall) => onChangeSettings({ ...settings, showFloatingBall })}
+              theme={theme}
+              accessibilityLabel={t('settings.floatingBall')}
+            />
+          </View>
+
+          {showBallInfo && (
+            <Text style={[styles.infoText, { color: theme.textMuted }]}>
+              {t('settings.floatingBallInfo')}
+            </Text>
+          )}
 
           {settings.showFloatingBall && (
             <Animated.View
@@ -296,15 +330,6 @@ export function SettingsPanel({
                 ],
               }}
             >
-              <ToggleRow
-                label={t('settings.hideBallInRecording')}
-                checked={settings.hideBallInRecording}
-                theme={theme}
-                borderTop
-                onChange={(hideBallInRecording) =>
-                  onChangeSettings({ ...settings, hideBallInRecording })
-                }
-              />
               <View
                 style={[
                   styles.settingRowInline,
@@ -460,6 +485,30 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     fontSize: 14,
+  },
+  labelWithInfo: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  infoBadge: {
+    width: 17,
+    height: 17,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  infoBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+    lineHeight: 13,
+  },
+  infoText: {
+    fontSize: 12,
+    lineHeight: 17,
+    paddingBottom: 10,
   },
   settingBlock: {
     paddingVertical: 10,

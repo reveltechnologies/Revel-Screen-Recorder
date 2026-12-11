@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1-alpha.2] - 2026-12-11
+
+### Added
+- `(i)` info toggle next to **Floating button** in Settings explaining that it appears in entire-screen videos and stays hidden in single-app recordings.
+
+### Changed
+- Set default recording audio source to **Both** (phone + microphone).
+- Show the floating control button whenever enabled in Settings (without `FLAG_SECURE`, preventing black-square artifacts) and removed the redundant `Hide in video` toggle.
+
+### Fixed
+- Fixed floating button click bounce by isolating the main ball and circular sub-buttons into separate `WindowManager` overlays so the ball stays fixed on tap.
+- Fixed 58-hour video duration bug in `InternalAudioMuxerRecorder` by normalizing video presentation timestamps to `0` from the first frame.
+- Fixed video freezing after Pause → Resume by requesting a fresh keyframe (`PARAMETER_KEY_REQUEST_SYNC_FRAME`), waiting for the new I-frame, and subtracting the pause gap from subsequent timestamps.
+
 ## [0.1.1-alpha.1] - 2026-12-10
 
 ### Added
