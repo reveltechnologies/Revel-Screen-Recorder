@@ -260,6 +260,12 @@ export default function App() {
 
   useEffect(() => {
     const unsub = subscribeRecorderEvents((evt) => {
+      if (evt.state === 'countdown') {
+        setCountdown(evt.elapsedSec > 0 ? evt.elapsedSec : null);
+        setRecordingState('idle');
+        return;
+      }
+      setCountdown(null);
       setRecordingState(evt.state);
       setElapsedSec(evt.elapsedSec);
       if (evt.state === 'idle' && evt.fileName && evt.filePath) {
@@ -311,6 +317,7 @@ export default function App() {
         try {
           const started = await nativeBeginRecording({
             audioSource,
+            countdownSec: settings.countdownSec,
             scope: 'whole',
             resolution: settings.resolution,
             fps: settings.fps,
@@ -334,7 +341,11 @@ export default function App() {
             notify(t('record.permissionDenied'));
             return;
           }
-          setRecordingState('recording');
+          if (settings.countdownSec > 0) {
+            setCountdown(settings.countdownSec);
+          } else {
+            setRecordingState('recording');
+          }
         } catch {
           notify(t('record.permissionDenied'));
         }
@@ -356,6 +367,10 @@ export default function App() {
             notify(t('record.permissionDenied'));
             return;
           }
+          // Countdown runs natively inside ScreenRecorderService so it keeps ticking
+          // even if Android immediately switches to another app.
+          await beginCapture(choices.audioSource);
+          return;
         } catch {
           notify(t('record.permissionDenied'));
           return;
@@ -394,6 +409,9 @@ export default function App() {
     }
     setCountdown(null);
     nativeCancelPendingCapture();
+    if (isNativeRecorderAvailable) {
+      void nativeStopRecording();
+    }
   }, []);
 
   // Android hardware back button QoL

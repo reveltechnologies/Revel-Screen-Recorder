@@ -203,6 +203,10 @@ class RevelScreenRecorderModule(
       putExtra(ScreenRecorderService.EXTRA_RESULT_CODE, resultCode)
       putExtra(ScreenRecorderService.EXTRA_RESULT_DATA, resultData)
       putExtra(ScreenRecorderService.EXTRA_AUDIO_SOURCE, config.getString("audioSource") ?: "none")
+      putExtra(
+        ScreenRecorderService.EXTRA_COUNTDOWN_SEC,
+        if (config.hasKey("countdownSec")) config.getInt("countdownSec") else 0
+      )
       putExtra(ScreenRecorderService.EXTRA_RESOLUTION, config.getString("resolution") ?: "1080")
       putExtra(ScreenRecorderService.EXTRA_FPS, config.getInt("fps"))
       putExtra(ScreenRecorderService.EXTRA_BITRATE_MBPS, config.getInt("bitrateMbps"))

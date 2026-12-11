@@ -40,6 +40,7 @@ class ScreenRecorderService : Service() {
     const val EXTRA_RESULT_CODE = "resultCode"
     const val EXTRA_RESULT_DATA = "resultData"
     const val EXTRA_AUDIO_SOURCE = "audioSource"
+    const val EXTRA_COUNTDOWN_SEC = "countdownSec"
     const val EXTRA_RESOLUTION = "resolution"
     const val EXTRA_FPS = "fps"
     const val EXTRA_BITRATE_MBPS = "bitrateMbps"
@@ -73,6 +74,8 @@ class ScreenRecorderService : Service() {
   private var outputFilePath: String = ""
   private var outputFileName: String = ""
   private var floatingBall: FloatingBallOverlay? = null
+  private var countdownOverlayView: android.widget.TextView? = null
+  private var countdownRunnable: Runnable? = null
   private var isStopping: Boolean = false
 
   private var titleRec = "Recording screen"
@@ -139,6 +142,7 @@ class ScreenRecorderService : Service() {
     showNotif = intent.getBooleanExtra(EXTRA_SHOW_NOTIF, true)
 
     val audioSource = intent.getStringExtra(EXTRA_AUDIO_SOURCE) ?: "none"
+    val countdownSec = intent.getIntExtra(EXTRA_COUNTDOWN_SEC, 0).coerceAtLeast(0)
     val usesMic = audioSource == "mic" || audioSource == "both"
     val usesInternalAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
       (audioSource == "app" || audioSource == "both")
@@ -151,8 +155,8 @@ class ScreenRecorderService : Service() {
     val ballOpacity = intent.getIntExtra(EXTRA_BALL_OPACITY, 55).coerceIn(25, 100) / 100f
     outputFileName = intent.getStringExtra(EXTRA_FILE_NAME) ?: "revel_${System.currentTimeMillis()}.mp4"
 
-    currentState = "recording"
-    currentElapsedSec = 0
+    currentState = if (countdownSec > 0) "countdown" else "recording"
+    currentElapsedSec = countdownSec
     isStopping = false
 
     val notification = buildNotification()
@@ -180,6 +184,130 @@ class ScreenRecorderService : Service() {
       stopCaptureAndSelf()
       return
     }
+
+    val startActualRecording = {
+      removeCountdownOverlay()
+      if (!isStopping) {
+        currentState = "recording"
+        currentElapsedSec = 0
+        updateNotificationAndOverlay()
+        beginMediaProjectionCapture(
+          resultCode = resultCode,
+          resultData = resultData,
+          usesMic = usesMic,
+          usesInternalAudio = usesInternalAudio,
+          resolution = resolution,
+          fps = fps,
+          bitrateMbps = bitrateMbps,
+          showBall = showBall,
+          ballOpacity = ballOpacity
+        )
+      }
+    }
+
+    if (countdownSec <= 0) {
+      startActualRecording()
+    } else {
+      var remaining = countdownSec
+      showOrUpdateCountdownOverlay(remaining)
+      RevelScreenRecorderModule.emitState("countdown", remaining)
+      updateNotificationAndOverlay()
+
+      val step = object : Runnable {
+        override fun run() {
+          if (isStopping || currentState != "countdown") return
+          remaining -= 1
+          if (remaining <= 0) {
+            countdownRunnable = null
+            startActualRecording()
+          } else {
+            currentElapsedSec = remaining
+            showOrUpdateCountdownOverlay(remaining)
+            RevelScreenRecorderModule.emitState("countdown", remaining)
+            updateNotificationAndOverlay()
+            handler.postDelayed(this, 1000L)
+          }
+        }
+      }
+      countdownRunnable = step
+      handler.postDelayed(step, 1000L)
+    }
+  }
+
+  private fun showOrUpdateCountdownOverlay(value: Int) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !android.provider.Settings.canDrawOverlays(this)) {
+      return
+    }
+    val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+    val existing = countdownOverlayView
+    if (existing != null) {
+      existing.text = value.toString()
+      return
+    }
+    val overlayType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+    } else {
+      @Suppress("DEPRECATION")
+      android.view.WindowManager.LayoutParams.TYPE_PHONE
+    }
+    val sizePx = android.util.TypedValue.applyDimension(
+      android.util.TypedValue.COMPLEX_UNIT_DIP, 84f, resources.displayMetrics
+    ).toInt()
+    val params = android.view.WindowManager.LayoutParams(
+      sizePx,
+      sizePx,
+      overlayType,
+      android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+        android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      android.graphics.PixelFormat.TRANSLUCENT
+    ).apply {
+      gravity = android.view.Gravity.CENTER
+    }
+    val tv = android.widget.TextView(this).apply {
+      text = value.toString()
+      setTextColor(android.graphics.Color.parseColor("#F2F3F5"))
+      setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 38f)
+      gravity = android.view.Gravity.CENTER
+      background = android.graphics.drawable.GradientDrawable().apply {
+        shape = android.graphics.drawable.GradientDrawable.OVAL
+        setColor(android.graphics.Color.argb(195, 24, 25, 28))
+        setStroke(
+          android.util.TypedValue.applyDimension(
+            android.util.TypedValue.COMPLEX_UNIT_DIP, 2f, resources.displayMetrics
+          ).toInt(),
+          android.graphics.Color.parseColor("#16A34A")
+        )
+      }
+    }
+    try {
+      wm.addView(tv, params)
+      countdownOverlayView = tv
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun removeCountdownOverlay() {
+    val tv = countdownOverlayView ?: return
+    countdownOverlayView = null
+    try {
+      val wm = getSystemService(Context.WINDOW_SERVICE) as android.view.WindowManager
+      wm.removeView(tv)
+    } catch (_: Exception) {
+    }
+  }
+
+  private fun beginMediaProjectionCapture(
+    resultCode: Int,
+    resultData: Intent,
+    usesMic: Boolean,
+    usesInternalAudio: Boolean,
+    resolution: String,
+    fps: Int,
+    bitrateMbps: Int,
+    showBall: Boolean,
+    ballOpacity: Float
+  ) {
 
     try {
       val projectionManager =
@@ -383,10 +511,14 @@ class ScreenRecorderService : Service() {
   private fun stopCaptureAndSelf() {
     if (isStopping) return
     isStopping = true
+    countdownRunnable?.let { handler.removeCallbacks(it) }
+    countdownRunnable = null
+    removeCountdownOverlay()
     handler.removeCallbacks(tickRunnable)
-    val duration = currentElapsedSec
-    val finalFileName = outputFileName
-    val finalFilePath = outputFilePath
+    val wasCountdown = currentState == "countdown"
+    val duration = if (wasCountdown) 0 else currentElapsedSec
+    val finalFileName = if (wasCountdown) "" else outputFileName
+    val finalFilePath = if (wasCountdown) "" else outputFilePath
 
     try {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -485,6 +617,7 @@ class ScreenRecorderService : Service() {
   }
 
   private fun buildNotification(): Notification {
+    val isCountdown = currentState == "countdown"
     val isPaused = currentState == "paused"
     val formatted = formatTime(currentElapsedSec)
     val mins = currentElapsedSec / 60
@@ -497,16 +630,28 @@ class ScreenRecorderService : Service() {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
+    val stopIntent = Intent(this, ScreenRecorderService::class.java).apply { action = ACTION_STOP }
+    val stopPending = PendingIntent.getService(
+      this, 2, stopIntent,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    if (isCountdown) {
+      return NotificationCompat.Builder(this, CHANNEL_ID)
+        .setSmallIcon(R.mipmap.ic_launcher)
+        .setContentTitle(titleRec)
+        .setContentText("${currentElapsedSec}s")
+        .setOngoing(true)
+        .setOnlyAlertOnce(true)
+        .setContentIntent(openPending)
+        .addAction(0, labelStop, stopPending)
+        .build()
+    }
+
     val toggleAction = if (isPaused) ACTION_RESUME else ACTION_PAUSE
     val toggleIntent = Intent(this, ScreenRecorderService::class.java).apply { action = toggleAction }
     val togglePending = PendingIntent.getService(
       this, 1, toggleIntent,
-      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-    )
-
-    val stopIntent = Intent(this, ScreenRecorderService::class.java).apply { action = ACTION_STOP }
-    val stopPending = PendingIntent.getService(
-      this, 2, stopIntent,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 

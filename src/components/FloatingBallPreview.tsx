@@ -148,7 +148,7 @@ export function FloatingBallPreview({
     [ballPos, height, width],
   );
 
-  if (recordingState === 'idle') return null;
+  if (recordingState === 'idle' || recordingState === 'countdown') return null;
 
   const isPaused = recordingState === 'paused';
   const elapsedMin = Math.floor(elapsedSec / 60);

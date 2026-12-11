@@ -2,7 +2,7 @@
   "expo": {
     "name": "Revel Screen Recorder",
     "slug": "revel-screen-recorder",
-    "version": "0.1.1-alpha.2",
+    "version": "0.1.1-alpha.3",
     "orientation": "portrait",
     "backgroundColor": "#1E1E1E",
     "icon": "./assets/icon.png",

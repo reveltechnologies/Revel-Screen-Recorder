@@ -1,7 +1,7 @@
 import { NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import type { AudioSourceOption, CaptureScope, ResolutionOption } from './settingsStore';
 
-export type RecordingState = 'idle' | 'recording' | 'paused';
+export type RecordingState = 'idle' | 'countdown' | 'recording' | 'paused';
 
 export interface PermissionsStatus {
   microphone: boolean;
@@ -12,6 +12,7 @@ export interface PermissionsStatus {
 
 export interface StartRecordingConfig {
   audioSource: AudioSourceOption;
+  countdownSec: number;
   scope: CaptureScope;
   resolution: ResolutionOption;
   fps: number;

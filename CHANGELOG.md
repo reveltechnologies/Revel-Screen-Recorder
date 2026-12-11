@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.1-alpha.3] - 2026-12-11
+
+### Fixed
+- Moved recording countdown into the native Android foreground service (`ScreenRecorderService`) with a floating on-screen countdown indicator and live notification updates so the countdown continues reliably even when switching to another app or launching a single-app recording.
+
 ## [0.1.1-alpha.2] - 2026-12-11
 
 ### Added
