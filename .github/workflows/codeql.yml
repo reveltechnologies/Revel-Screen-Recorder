@@ -130,29 +130,37 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v5
 
-      - name: Initialize CodeQL
-        uses: github/codeql-action/init@v4
-        with:
-          languages: ${{ matrix.language }}
-          build-mode: ${{ matrix.build-mode }}
-
       - name: Setup Node.js for Android build
         if: matrix.language == 'java-kotlin'
         uses: actions/setup-node@v4
         with:
           node-version: '22'
 
-      - name: Setup Java for Android build
+      - name: Setup Java 17 for Gradle plugins
+        if: matrix.language == 'java-kotlin'
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Java 21 for Android build
         if: matrix.language == 'java-kotlin'
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+
       - name: Build Android Kotlin sources
         if: matrix.language == 'java-kotlin'
         run: |
           npm --prefix src ci
+          sed -i '/foojay-resolver-convention/d' src/node_modules/@react-native/gradle-plugin/settings.gradle.kts
           chmod +x src/android/gradlew
           cd src/android && ./gradlew compileDebugKotlin --no-daemon
 
