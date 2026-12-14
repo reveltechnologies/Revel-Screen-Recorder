@@ -19,9 +19,11 @@ env:
 jobs:
   sync:
     name: Sync to All Branches
+    if: github.repository_owner == 'reveltechnologies'
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: read
 
     steps:
       - name: Checkout repository
@@ -31,6 +33,8 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sync documentation across branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -e
 
@@ -46,9 +50,32 @@ jobs:
           git fetch --all --prune
           git checkout "$SOURCE_BRANCH"
 
+          # Exclude branches associated with open pull requests (e.g. PRs, Dependabot)
+          OPEN_PR_BRANCHES=$(gh pr list --repo "${{ github.repository }}" --state open --limit 200 --json headRefName --jq '.[].headRefName' 2>/dev/null || true)
+
+          is_pr_branch() {
+            local b="$1"
+            case "$b" in
+              dependabot/*|gh-readonly-queue/*|pr-*|pull/*) return 0 ;;
+            esac
+            if [ -n "$OPEN_PR_BRANCHES" ] && echo "$OPEN_PR_BRANCHES" | grep -Fxq "$b"; then
+              return 0
+            fi
+            return 1
+          }
+
+          if is_pr_branch "$SOURCE_BRANCH"; then
+            echo "Source branch '$SOURCE_BRANCH' is a pull request branch. Skipping sync."
+            exit 0
+          fi
+
           TARGET_BRANCHES=()
           while IFS= read -r branch; do
             if [ -n "$branch" ] && [ "$branch" != "HEAD" ] && [ "$branch" != "$SOURCE_BRANCH" ]; then
+              if is_pr_branch "$branch"; then
+                echo "Skipping PR/bot branch: $branch"
+                continue
+              fi
               TARGET_BRANCHES+=("$branch")
             fi
           done < <(git for-each-ref --format='%(refname:strip=3)' refs/remotes/origin/)
