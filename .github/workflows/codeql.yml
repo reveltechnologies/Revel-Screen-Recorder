@@ -162,7 +162,16 @@ jobs:
           npm --prefix src ci
           sed -i '/foojay-resolver-convention/d' src/node_modules/@react-native/gradle-plugin/settings.gradle.kts
           chmod +x src/android/gradlew
-          cd src/android && ./gradlew compileDebugKotlin --no-daemon
+          cd src/android
+          for attempt in 1 2 3; do
+            ./gradlew compileDebugKotlin --no-daemon \
+              -Dorg.gradle.jvmargs="-Xmx2048m -XX:MaxMetaspaceSize=512m -Djdk.tls.client.protocols=TLSv1.2 -Djava.net.preferIPv4Stack=true" && break
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Gradle build attempt $attempt failed; retrying in 10s..."
+            sleep 10
+          done
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@v4
